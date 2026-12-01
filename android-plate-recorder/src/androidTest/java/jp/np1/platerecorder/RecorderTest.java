@@ -1,0 +1,138 @@
+package jp.np1.platerecorder;
+
+import static org.junit.Assert.*;
+
+import android.content.Context;
+import android.graphics.*;
+import android.location.Location;
+
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+
+import org.junit.*;
+import org.junit.runner.RunWith;
+
+import java.io.File;
+import java.util.*;
+
+@RunWith(AndroidJUnit4.class)
+public class RecorderTest {
+    final Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+
+    PlateEngine.Hit hit() {
+        PlateEngine.Hit h = new PlateEngine.Hit(new RectF(.4f, .4f, .6f, .55f), .93f);
+        h.number = "1234";
+        h.region = "品川";
+        h.classification = "300";
+        h.kana = "あ";
+        h.confidence = .95f;
+        return h;
+    }
+
+    @Test
+    public void trackingAndZoom() {
+        Tracker tracker = new Tracker();
+        Tracker.Track a = tracker.update(Collections.singletonList(hit()), 0).get(0);
+        assertFalse(a.ready());
+        assertSame(a, tracker.update(Collections.singletonList(hit()), 250).get(0));
+        assertTrue(a.ready());
+        a.saved = true;
+        assertFalse(tracker.update(Collections.singletonList(hit()), 500).get(0).ready());
+        assertNotSame(a, tracker.update(Collections.singletonList(hit()), 5000).get(0));
+        assertEquals(new Rect(320, 180, 960, 540), CaptureActivity.zoomCrop(1280, 720, 2));
+    }
+
+    @Test
+    public void bundledModelsRunWithoutNetwork() throws Exception {
+        try (PlateEngine engine = new PlateEngine(context.getAssets())) {
+            Bitmap blank = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888);
+            assertTrue(engine.analyze(blank).isEmpty());
+            blank.recycle();
+        }
+    }
+
+    // Opt-in replay uses two independently labelled private frames supplied by the operator.
+    @Test
+    public void labelledReplay() throws Exception {
+        String expected = InstrumentationRegistry.getArguments().getString("expectedNumber");
+        Assume.assumeNotNull(expected);
+        Tracker tracker = new Tracker();
+        try (PlateEngine engine = new PlateEngine(context.getAssets())) {
+            for (int i = 0; i < 2; i++) {
+                Bitmap frame =
+                        BitmapFactory.decodeFile(
+                                new File(context.getFilesDir(), "replay" + i + ".jpg").toString());
+                assertNotNull(frame);
+                List<Tracker.Track> tracks = tracker.update(engine.analyze(frame), 100 * i);
+                boolean found = false;
+                for (Tracker.Track track : tracks)
+                    if (track.hit.number.equals(expected) && track.ready() == (i == 1))
+                        found = true;
+                assertTrue("expected reading and tracking state in frame " + i, found);
+                frame.recycle();
+            }
+        }
+    }
+
+    // Optional local NP1CC run through its normal session, receiver, import and list routes.
+    @Test
+    public void imageAndIdempotentDelivery() throws Exception {
+        String url = InstrumentationRegistry.getArguments().getString("receiverUrl");
+        Assume.assumeNotNull(url);
+        UploadJob.Endpoint server = new UploadJob.Endpoint(url);
+        String id = server.receiver();
+        RecorderStore db = RecorderStore.get(context);
+        RecorderStore.Destination target =
+                new RecorderStore.Destination(id, "検証用NP1", server.origin);
+        db.pair(target);
+        Tracker tracker = new Tracker();
+        tracker.update(Collections.singletonList(hit()), 0);
+        Tracker.Track track = tracker.update(Collections.singletonList(hit()), 100).get(0);
+        Bitmap frame = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888);
+        frame.eraseColor(0xff758c83);
+        long now = System.currentTimeMillis();
+        Location loc = new Location("test");
+        loc.setLatitude(35);
+        loc.setLongitude(135);
+        loc.setTime(now);
+        db.save(id, track, frame, now, loc);
+        frame.recycle();
+        RecorderStore.Row row = db.recent(1, 0).get(0);
+        try {
+            server.send(
+                    db,
+                    new RecorderStore.Destination("invalid", "別のNP1", server.origin),
+                    row.event);
+            fail("different receiver accepted");
+        } catch (java.io.IOException expected) {
+            assertTrue(expected.getMessage().contains("異なります"));
+        }
+        server.send(db, target, row.event);
+        server.send(db, target, row.event);
+        org.json.JSONArray records =
+                server.request("/api/v1/plate/records", null, null).getJSONArray("records");
+        int matches = 0;
+        for (int i = 0; i < records.length(); i++) {
+            org.json.JSONObject item = records.getJSONObject(i), r = item.getJSONObject("record");
+            if (!r.getString("id").equals("mob-" + row.event)) continue;
+            matches++;
+            assertTrue(item.getBoolean("imageAvailable"));
+            assertEquals("android", r.getString("source"));
+            try (java.io.InputStream in =
+                    new java.net.URL(
+                                    url
+                                            + "/api/v1/plate/records/"
+                                            + r.getString("imageId")
+                                            + "/image")
+                            .openStream()) {
+                Bitmap restored = BitmapFactory.decodeStream(in);
+                assertNotNull(restored);
+                assertEquals(640, restored.getWidth());
+                restored.recycle();
+            }
+        }
+        assertEquals(1, matches);
+        db.result(row.event, null);
+        assertTrue(db.recent(1, 0).get(0).sent);
+    }
+}

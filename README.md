@@ -1,6 +1,6 @@
 # NP1 Control Center
 
-[変更履歴](docs/releases.md)
+[変更履歴](docs/releases.md) · [Android版プレートレコーダーの使い方](docs/android-plate-recorder.md)
 
 Pioneer NP1をブラウザーから管理する、非公式のWebアプリケーションです。走行距離・通信量の確認、ドラレコの再生、Wi-Fiや本体の設定を、PCやスマートフォンから操作できます。
 

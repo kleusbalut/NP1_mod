@@ -38,7 +38,8 @@ function plateThumbnail(record:PlateRecord,padding=0){
  const cropLeft=Math.max(0,left-width*padding),cropTop=Math.max(0,top-height*padding)
  const cropWidth=Math.min(1920,left+width*(1+padding))-cropLeft
  const cropHeight=Math.min(1080,top+height*(1+padding))-cropTop
- return {aspectRatio:cropWidth/cropHeight,
+ const pixelAspect=(record.imageWidth&&record.imageHeight)?(record.imageWidth/1920)/(record.imageHeight/1080):1
+ return {aspectRatio:cropWidth/cropHeight*pixelAspect,
   box:{left:`${100*left/1920}%`,top:`${100*top/1080}%`,width:`${100*width/1920}%`,height:`${100*height/1080}%`},
   image:{left:`${-100*cropLeft/cropWidth}%`,top:`${-100*cropTop/cropHeight}%`,width:`${192000/cropWidth}%`,height:`${108000/cropHeight}%`}}
 }
@@ -139,7 +140,7 @@ async function loadTrail(){
  if(!record||tab.value!=='records'){map?.closePopup();render();return}
  render()
  const first=Date.parse(record.firstSeen),last=Date.parse(record.lastSeen)
- if(record.sightings<=1||!(last>first))return
+ if(record.source==='android'||record.sightings<=1||!(last>first))return
  const request=new AbortController();trailRequest=request;trailMessage.value='検出区間の走行軌跡を読み込み中…'
  try{
   const {points,point}=await recordedTrailBetween(first,last,request.signal)
@@ -179,7 +180,7 @@ onUnmounted(()=>{sequence++;trailRequest?.abort();if(statusTimer)clearInterval(s
 <template>
  <div class="plate-page">
   <section class="panel plate-summary">
-   <div class="plate-summary-main"><ScanLine :size="22"/><div><h2>ナンバー</h2><p>前方カメラで読み取ったナンバーと場所を記録し、条件に合う車両を目立たせます。</p></div></div>
+   <div class="plate-summary-main"><ScanLine :size="22"/><div><h2>ナンバー</h2><p>本体カメラとスマホで撮影したナンバー・画像・検出地点を確認できます。</p></div></div>
    <dl class="plate-chips" v-if="status">
     <div><dt>記録</dt><dd :class="status.enabled?'on':'off'">{{status.enabled?'有効':'停止中'}}</dd></div>
     <div><dt>認識</dt><dd :class="status.sensor.state==='running'?'on':'warn'">{{sensorLabel(status.sensor.state)}}</dd></div>
@@ -189,7 +190,7 @@ onUnmounted(()=>{sequence++;trailRequest?.abort();if(statusTimer)clearInterval(s
   <div v-if="error" class="banner error" role="alert"><AlertTriangle :size="16"/><span>{{error}}</span><button class="icon-button" aria-label="閉じる" @click="error=''"><X :size="15"/></button></div>
   <div v-if="notice" class="banner success" role="status">{{notice}}</div>
   <div v-if="needsAPI" class="banner neutral plate-api-note" role="note"><Volume2 :size="16"/><span>発話には VOICEVOX API の設定が必要です。</span><a class="text-button" href="#system/led">システム › LED / 音声 で設定する</a></div>
-  <div v-if="status&&status.sensor.state!=='running'" class="banner neutral plate-sensor-note"><Camera :size="16"/><span>{{status.sensor.reason||sensorLabel(status.sensor.state)}}。認識が動作するまで新しい記録は増えません。</span></div>
+  <div v-if="status&&status.sensor.state!=='running'" class="banner neutral plate-sensor-note"><Camera :size="16"/><span>{{status.sensor.reason||sensorLabel(status.sensor.state)}}。本体カメラの認識は停止中です。</span></div>
 
   <nav class="plate-tabs" role="tablist" aria-label="ナンバー">
    <button v-for="t in [{id:'records',label:'記録'},{id:'share',label:'共有'},{id:'rules',label:'条件と設定'},{id:'status',label:'状態'}] as const" :key="t.id" role="tab" :aria-selected="tab===t.id" :class="{active:tab===t.id}" @click="tab=t.id">{{t.label}}</button>
@@ -227,14 +228,14 @@ onUnmounted(()=>{sequence++;trailRequest?.abort();if(statusTimer)clearInterval(s
        </button>
       </div>
       <div class="plate-item-info">
-       <span class="plate-meta" @click="select(record.id,true)"><span><time :datetime="record.firstSeen">{{time(record.firstSeen)}}</time><template v-if="time(record.firstSeen)!==time(record.lastSeen)">〜<time :datetime="record.lastSeen">{{endTime(record)}}</time></template></span><span>{{record.sightings}}回検出</span><span>精度 {{Math.round(record.reading.confidence*100)}}%</span><span :class="{'plate-nofix':!record.location,'plate-estimated':record.location?.estimated}" :title="plateLocationNote(record)">{{plateLocationLabel(record)}}</span></span>
+       <span class="plate-meta" @click="select(record.id,true)"><span><time :datetime="record.firstSeen">{{time(record.firstSeen)}}</time><template v-if="time(record.firstSeen)!==time(record.lastSeen)">〜<time :datetime="record.lastSeen">{{endTime(record)}}</time></template></span><span v-if="record.source==='android'">スマホ撮影</span><span>{{record.sightings}}回検出</span><span>精度 {{Math.round(record.reading.confidence*100)}}%</span><span :class="{'plate-nofix':!record.location,'plate-estimated':record.location?.estimated}" :title="plateLocationNote(record)">{{plateLocationLabel(record)}}</span></span>
       <div class="plate-item-extra">
        <span v-for="m in record.matches" :key="m.ruleId" class="plate-rule-tag">{{m.ruleName}}</span>
        <template v-if="numberShare?.status==='exact'">
         <span class="plate-shared-tag" :class="{danger:numberShare.category==='危険'}">NumberShare: {{numberShare.category||'登録済み'}}</span>
         <span v-if="numberShare.comment" class="plate-shared-comment">{{numberShare.comment}}</span>
        </template>
-       <button class="text-button" :aria-label="`${plateDisplay(record)} の録画を再生`" @click="clipFor=record"><Play :size="14"/>録画を再生</button>
+       <button v-if="record.source!=='android'" class="text-button" :aria-label="`${plateDisplay(record)} の録画を再生`" @click="clipFor=record"><Play :size="14"/>録画を再生</button>
        <button v-if="imageAvailable" class="text-button" @click="imageFor=record"><ImageIcon :size="14"/>画像を見る</button>
        <span v-else-if="record.imageId" class="muted plate-small">画像は保存期間・容量上限により削除済み</span>
        <span v-else-if="record.imageNote" class="muted plate-small">{{record.imageNote}}</span>
@@ -334,7 +335,7 @@ onUnmounted(()=>{sequence++;trailRequest?.abort();if(statusTimer)clearInterval(s
     <div class="modal-title"><h2>{{plateDisplay(imageFor)}}</h2><button class="icon-button" aria-label="閉じる" @click="imageFor=undefined"><X :size="16"/></button></div>
     <div class="plate-image-pair" :class="{'has-crop':imageCrop}">
      <div class="plate-image-frame">
-      <img :src="plateImageURL(imageFor.imageId ?? imageFor.id)" :alt="`${plateDisplay(imageFor)} を検出したときの前方カメラ画像`">
+      <img :src="plateImageURL(imageFor.imageId ?? imageFor.id)" :alt="`${plateDisplay(imageFor)} を検出したときの${imageFor.source==='android'?'スマホの車両画像':'前方カメラ画像'}`">
       <i v-if="imageCrop" class="plate-box" :style="imageCrop.box" aria-hidden="true"></i>
      </div>
      <figure v-if="imageCrop" class="plate-image-detail">

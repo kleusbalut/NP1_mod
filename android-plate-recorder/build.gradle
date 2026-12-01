@@ -1,0 +1,32 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+    namespace 'jp.np1.platerecorder'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'jp.np1.platerecorder'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.7.0'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    androidResources { noCompress += 'tflite' }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/plateAssets')
+}
+tasks.register('stagePlateAssets', Sync) {
+    from('../models/plate') {
+        include 'detector.tflite', 'ocr.tflite', 'plate-model.json', '*LICENSE*', '*LICENSING*', 'SOURCE.txt', 'notices/**'
+    }
+    into layout.buildDirectory.dir('generated/plateAssets')
+}
+tasks.named('preBuild').configure { dependsOn 'stagePlateAssets' }
+dependencies {
+    implementation 'org.tensorflow:tensorflow-lite:2.17.0'
+    implementation 'org.maplibre.gl:android-sdk:12.3.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}

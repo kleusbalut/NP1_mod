@@ -373,6 +373,19 @@ test.describe('plate recognition isolated review (synthetic only)',()=>{
   await expect(page.getByRole('dialog',{name:/12-34.*画像/})).toBeVisible()
  })
 
+ test('phone observations share the timeline and open their own vehicle image',async({page})=>{
+  const mixed=records.map((item,i)=>i===0?{...item,record:{...item.record,source:'android',imageWidth:640,imageHeight:480}}:item)
+  await open(page,async route=>{
+   if(!new URL(route.request().url()).pathname.endsWith('/plate/records'))return false
+   await route.fulfill({json:{records:mixed,truncated:false,reason:''}});return true
+  })
+  const row=page.locator('[data-record="pfix-0001"]')
+  await expect(row.getByText('スマホ撮影')).toBeVisible()
+  await expect(row.getByRole('button',{name:/録画を再生/})).toHaveCount(0)
+  await row.getByRole('button',{name:'画像を見る'}).click()
+  await expect(page.getByRole('dialog').getByRole('img',{name:/スマホの車両画像/})).toBeVisible()
+ })
+
  test('a live location appears in the record list without manual refresh',async({page})=>{
   const newLocation={at:records[3]!.record.firstSeen,lat:35.41,lon:139.46}
   let useLocation=false

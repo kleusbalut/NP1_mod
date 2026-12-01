@@ -37,6 +37,9 @@ const (
 )
 
 type Record struct {
+	Source      string    `json:"source,omitempty"`
+	ImageWidth  int       `json:"imageWidth,omitempty"`
+	ImageHeight int       `json:"imageHeight,omitempty"`
 	ID          string    `json:"id"`
 	EncounterID string    `json:"encounterId,omitempty"` // root track assigned when recording a returned vehicle
 	FirstSeen   time.Time `json:"firstSeen"`
