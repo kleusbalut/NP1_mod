@@ -11,6 +11,10 @@ Group=ncc
 SupplementaryGroups=NEventWatcherCom apluser
 RuntimeDirectory=np1-control
 RuntimeDirectoryMode=0755
+# LED notification state shares this directory. Preserve it across automatic
+# broker restarts so a revision-bound post-notification blackout cannot vanish
+# and reveal an old saved preset.
+RuntimeDirectoryPreserve=restart
 ExecStartPre=/bin/cp /overlay/owner-apps/np1-control/bin/ncc /run/np1-control/ncc
 ExecStartPre=/bin/chmod 0755 /run/np1-control/ncc
 ExecStartPre=-/bin/cp /overlay/owner-apps/np1-control/experimental/ncc-stock-start-helper /run/np1-control/stock-start-helper
@@ -37,7 +41,9 @@ ReadOnlyPaths=/sys /mnt/sdcard /overlay
 # CAP_LINUX_IMMUTABLE: the OTA stop flag is immutable; lifting it is needed only for an explicit owner re-enable.
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_SYS_PTRACE CAP_NET_RAW CAP_LINUX_IMMUTABLE
 UMask=0077
-MemoryLimit=128M
+# Camera relay/shared-memory mappings already bring the broker close to 128M.
+# The device has sufficient headroom; prevent cgroup-local OOM restart loops.
+MemoryLimit=256M
 CPUQuota=50%
 TimeoutStopSec=10
 

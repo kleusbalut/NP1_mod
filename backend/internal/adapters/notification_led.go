@@ -26,6 +26,10 @@ type notificationLED struct {
 
 func RegisterNotificationLEDHandlers(mux *http.ServeMux, ctx context.Context) {
 	h := &notificationLED{store: led.DefaultScreenStore, prepare: prepareScreenLED, quiet: led.QuietAfterNotification}
+	registerNotificationLEDHandlers(mux, ctx, h)
+}
+
+func registerNotificationLEDHandlers(mux *http.ServeMux, ctx context.Context, h *notificationLED) {
 	mux.HandleFunc("POST /led/notifications", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Settings   led.Notification `json:"settings"`
@@ -47,6 +51,16 @@ func RegisterNotificationLEDHandlers(mux *http.ServeMux, ctx context.Context) {
 			return
 		}
 		defer ledApplyMu.Unlock()
+		// A temporary notification must never expose the saved ordinary preset
+		// while the worker is being started. In particular, autostart=false may
+		// still have an old rainbow preset saved. Prime the revision-bound idle
+		// marker before starting the worker so preparation failure remains dark.
+		if h.quiet != nil {
+			if e = h.quiet(); e != nil {
+				screenLEDFailure(w, e)
+				return
+			}
+		}
 		if e = h.prepare(); e != nil {
 			screenLEDFailure(w, e)
 			return
