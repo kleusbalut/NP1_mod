@@ -48,6 +48,11 @@ public class UploadJob extends JobService {
         }
 
         JSONObject request(String path, JSONObject body, String id) throws Exception {
+            return request(path, body, id, 16384);
+        }
+
+        private JSONObject request(String path, JSONObject body, String id, int limit)
+                throws Exception {
             URI uri = URI.create(origin + path);
             HttpURLConnection conn = (HttpURLConnection) uri.toURL().openConnection();
             try {
@@ -80,7 +85,7 @@ public class UploadJob extends JobService {
                     byte[] b = new byte[2048];
                     int n;
                     while ((n = input.read(b)) != -1) {
-                        if (result.size() + n > 16384) throw new IOException("応答サイズが不正です");
+                        if (result.size() + n > limit) throw new IOException("応答サイズが不正です");
                         result.write(b, 0, n);
                     }
                     return new JSONObject(result.toString("UTF-8"));
@@ -94,6 +99,45 @@ public class UploadJob extends JobService {
             String id = request("/api/v1/plate/mobile/receiver", null, null).getString("receiver");
             if (!id.matches("[0-9a-f]{32}")) throw new IOException("NP1CCの識別子が不正です");
             return id;
+        }
+
+        android.location.Location recordedPosition(String expected, long at) throws Exception {
+            if (!expected.equals(receiver())) throw new IOException("登録したNP1と接続先が異なります");
+            String path =
+                    "/api/v1/recordings/track?from="
+                            + java.time.Instant.ofEpochMilli(at - 30000)
+                            + "&to="
+                            + java.time.Instant.ofEpochMilli(at + 30000);
+            JSONArray points =
+                    request(path, null, null, 512 * 1024)
+                            .getJSONObject("data")
+                            .getJSONArray("points");
+            return nearest(points, at);
+        }
+
+        static android.location.Location nearest(JSONArray points, long at) {
+            android.location.Location best = null;
+            long distance = 30001;
+            for (int i = 0; i < points.length(); i++) {
+                JSONObject p = points.optJSONObject(i);
+                if (p == null) continue;
+                double lat = p.optDouble("lat"), lon = p.optDouble("lon");
+                if (!ImportPhoto.valid(lat, lon)) continue;
+                long when;
+                try {
+                    when = java.time.Instant.parse(p.optString("at")).toEpochMilli();
+                } catch (java.time.DateTimeException | ArithmeticException invalid) {
+                    continue;
+                }
+                long diff = Math.abs(when - at);
+                if (diff >= distance) continue;
+                distance = diff;
+                best = new android.location.Location("np1-track");
+                best.setTime(when);
+                best.setLatitude(lat);
+                best.setLongitude(lon);
+            }
+            return best;
         }
 
         synchronized void send(RecorderStore db, RecorderStore.Destination d, String event)

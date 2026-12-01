@@ -152,13 +152,22 @@ abstract class Screen extends Activity {
         View rule = new View(this);
         rule.setBackgroundColor(LINE);
         rail.addView(rule, -1, d(1));
-        for (int i = 0; i < 3; i++) {
-            String name = new String[] {"カメラ", "地図", "設定"}[i];
+        for (int i = 0; i < 4; i++) {
+            String name = new String[] {"カメラ", "地図", "取込", "設定"}[i];
             int iconId =
-                    new int[] {R.drawable.ic_camera, R.drawable.ic_map, R.drawable.ic_settings}[i];
+                    new int[] {
+                                R.drawable.ic_camera,
+                                R.drawable.ic_map,
+                                R.drawable.ic_image,
+                                R.drawable.ic_settings
+                            }
+                            [i];
             Class<?> target =
                     new Class<?>[] {
-                                CaptureActivity.class, HistoryActivity.class, SettingsActivity.class
+                                CaptureActivity.class,
+                                HistoryActivity.class,
+                                PhotoImportActivity.class,
+                                SettingsActivity.class
                             }
                             [i];
             boolean active = i == (map ? 1 : 0);
@@ -176,7 +185,7 @@ abstract class Screen extends Activity {
             cell.addView(tab, -1, -1);
             cell.setFocusable(true);
             cell.setSelected(active);
-            cell.setContentDescription(name);
+            cell.setContentDescription(i == 2 ? "写真を取り込む" : name);
             cell.setOnClickListener(v -> openScreen(target));
             weight(nav, cell, 1);
         }
@@ -239,7 +248,11 @@ abstract class Screen extends Activity {
         meta.setPadding(d(compact ? 7 : 14), 0, 0, 0);
         RecordFacts facts = new RecordFacts(this);
         int fontSize = compact ? 11 : 12;
-        facts.addView(label(interval(r), fontSize, MUTED));
+        facts.addView(
+                label(
+                        interval(r) + (r.payload.optBoolean("importTime") ? "（取込時刻）" : ""),
+                        fontSize,
+                        MUTED));
         facts.addView(label(r.payload.optInt("sightings") + "回検出", fontSize, MUTED));
         facts.addView(
                 label(
@@ -247,7 +260,7 @@ abstract class Screen extends Activity {
                         fontSize,
                         MUTED));
         boolean hasFix = r.payload.optJSONObject("location") != null;
-        facts.addView(label(hasFix ? "位置あり" : "位置なし", fontSize, hasFix ? MUTED : 0xffe2b56c));
+        facts.addView(label(r.locationLabel(), fontSize, hasFix ? MUTED : 0xffe2b56c));
         meta.addView(facts, -1, -2);
 
         LinearLayout image = line();
@@ -332,6 +345,7 @@ abstract class Screen extends Activity {
                         DAY.format(captured)
                                 + " "
                                 + CLOCK.format(captured)
+                                + (r.payload.optBoolean("importTime") ? "（取込時刻）" : "")
                                 + "   ·   "
                                 + r.status()
                                 + (r.error != null ? "\n" + r.error : ""),

@@ -111,6 +111,13 @@ final class RecorderStore extends SQLiteOpenHelper {
                                     : rejected ? "送信不可" : error == null ? "送信待ち" : "再試行待ち");
         }
 
+        String locationLabel() {
+            JSONObject location = payload.optJSONObject("location");
+            if (location == null) return "位置なし";
+            if (location.optBoolean("estimated")) return "NP1履歴（推定）";
+            return payload.optBoolean("importedPhoto") ? "写真GPS" : "位置あり";
+        }
+
         String number() {
             String n = reading.optString("number");
             if (n.isEmpty() || n.length() > 4) return "";
@@ -157,36 +164,111 @@ final class RecorderStore extends SQLiteOpenHelper {
                         .put("kana", same(h.kana, p.kana))
                         .put("number", h.number)
                         .put("confidence", Math.min(h.confidence, p.confidence));
-        String event = UUID.randomUUID().toString().replace("-", "");
-        int x = Math.min(1919, Math.round(h.box.left * 1920)),
-                y = Math.min(1079, Math.round(h.box.top * 1080));
-        int w = Math.max(1, Math.round(h.box.right * 1920) - x),
-                height = Math.max(1, Math.round(h.box.bottom * 1080) - y);
+        insert(
+                target,
+                UUID.randomUUID().toString().replace("-", ""),
+                h.box,
+                reading,
+                encode(frame),
+                at,
+                at - (track.seen - track.agreementStart),
+                track.agreement,
+                loc,
+                false,
+                false);
+    }
+
+    int savePhoto(
+            String target,
+            String photoKey,
+            List<PlateEngine.Hit> hits,
+            Bitmap frame,
+            long at,
+            boolean importTime,
+            Location loc)
+            throws Exception {
+        byte[] jpeg = encode(frame);
+        SQLiteDatabase database = getWritableDatabase();
+        database.beginTransaction();
+        try {
+            for (int i = 0; i < hits.size(); i++) {
+                PlateEngine.Hit h = hits.get(i);
+                String event =
+                        UUID.nameUUIDFromBytes(
+                                        (photoKey + "/" + i)
+                                                .getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                                .toString()
+                                .replace("-", "");
+                if (android.database.DatabaseUtils.longForQuery(
+                                database,
+                                "SELECT COUNT(*) FROM observation WHERE event=?",
+                                new String[] {event})
+                        != 0) continue;
+                JSONObject reading =
+                        new JSONObject()
+                                .put("number", h.number)
+                                .put("region", h.region)
+                                .put("kana", h.kana)
+                                .put("class", h.classification)
+                                .put("confidence", h.confidence);
+                insert(target, event, h.box, reading, jpeg, at, at, 1, loc, true, importTime);
+            }
+            database.setTransactionSuccessful();
+        } finally {
+            database.endTransaction();
+        }
+        return hits.size();
+    }
+
+    private static byte[] encode(Bitmap frame) throws IOException {
+        ByteArrayOutputStream photo = new ByteArrayOutputStream();
+        if (!frame.compress(Bitmap.CompressFormat.JPEG, 82, photo))
+            throw new IOException("画像を保存できません");
+        return photo.toByteArray();
+    }
+
+    private void insert(
+            String target,
+            String event,
+            RectF box,
+            JSONObject reading,
+            byte[] jpeg,
+            long at,
+            long firstAt,
+            int sightings,
+            Location loc,
+            boolean photoImport,
+            boolean importTime)
+            throws Exception {
+        int x = Math.min(1919, Math.round(box.left * 1920)),
+                y = Math.min(1079, Math.round(box.top * 1080));
+        int w = Math.max(1, Math.round(box.right * 1920) - x),
+                height = Math.max(1, Math.round(box.bottom * 1080) - y);
         JSONObject data =
                 new JSONObject()
                         .put("at", Instant.ofEpochMilli(at).toString())
                         .put("event", event)
                         .put("reading", reading)
                         .put("box", new JSONArray(new int[] {x, y, w, height}))
-                        .put("sightings", track.agreement);
+                        .put("sightings", sightings);
+        if (photoImport) data.put("importedPhoto", true);
+        if (importTime) data.put("importTime", true);
         if (loc != null) {
             JSONObject position =
                     new JSONObject()
                             .put("at", Instant.ofEpochMilli(loc.getTime()).toString())
                             .put("lat", loc.getLatitude())
                             .put("lon", loc.getLongitude());
+            if ("np1-track".equals(loc.getProvider())) position.put("estimated", true);
             if (loc.hasAccuracy()) position.put("accuracyM", loc.getAccuracy());
             data.put("location", position);
         }
-        ByteArrayOutputStream photo = new ByteArrayOutputStream();
-        if (!frame.compress(Bitmap.CompressFormat.JPEG, 82, photo))
-            throw new IOException("画像を保存できません");
         ContentValues v = new ContentValues();
         v.put("event", event);
         v.put("at", at);
-        v.put("first_at", at - (track.seen - track.agreementStart));
+        v.put("first_at", firstAt);
         v.put("payload", data.toString());
-        v.put("jpeg", photo.toByteArray());
+        v.put("jpeg", jpeg);
         if (!target.isEmpty()) v.put("receiver", target);
         getWritableDatabase().insertOrThrow("observation", null, v);
     }
@@ -223,8 +305,10 @@ final class RecorderStore extends SQLiteOpenHelper {
                                         + " AND sent=0",
                                 new String[] {event, id})) {
             if (!c.moveToFirst()) throw new IllegalStateException("送信待ち記録が見つかりません");
-            return new JSONObject(c.getString(0))
-                    .put("receiver", id)
+            JSONObject wire = new JSONObject(c.getString(0));
+            wire.remove("importTime");
+            wire.remove("importedPhoto");
+            return wire.put("receiver", id)
                     .put(
                             "jpeg",
                             android.util.Base64.encodeToString(

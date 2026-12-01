@@ -6,8 +6,8 @@ android {
         applicationId 'jp.np1.platerecorder'
         minSdk 26
         targetSdk 35
-        versionCode 2
-        versionName '0.7.1'
+        versionCode 3
+        versionName '0.8.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     compileOptions {
@@ -33,6 +33,7 @@ tasks.register('stageMapStyle', Exec) {
 }
 tasks.named('preBuild').configure { dependsOn 'stagePlateAssets', 'stageMapStyle' }
 dependencies {
+    implementation 'androidx.exifinterface:exifinterface:1.4.2'
     implementation 'org.tensorflow:tensorflow-lite:2.17.0'
     implementation 'org.maplibre.gl:android-sdk:12.3.1'
     androidTestImplementation 'androidx.test:runner:1.6.2'

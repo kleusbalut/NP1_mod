@@ -236,8 +236,7 @@ public class HistoryActivity extends Screen {
         if (!fromList) scroll.smoothScrollTo(0, card.getTop());
         JSONObject loc = row.payload.optJSONObject("location");
         info.setVisibility(View.VISIBLE);
-        info.setText(
-                row.number() + "   ·   " + (loc == null ? "位置情報なし" : "撮影地点") + "   ·   タップで画像");
+        info.setText(row.number() + "   ·   " + row.locationLabel() + "   ·   タップで画像");
         info.setOnClickListener(v -> detail(row));
         if (map != null && loc != null)
             map.animateCamera(
