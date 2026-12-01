@@ -30,6 +30,61 @@ public class RecorderTest {
     }
 
     @Test
+    public void plateHistoryUsesJapaneseSlotsTimesAndDetectorCrop() throws Exception {
+        long at = java.time.Instant.parse("2026-11-30T15:00:01Z").toEpochMilli();
+        try (android.database.MatrixCursor cursor =
+                new android.database.MatrixCursor(
+                        new String[] {
+                            "event",
+                            "at",
+                            "payload",
+                            "receiver",
+                            "sent",
+                            "name",
+                            "error",
+                            "first_at"
+                        })) {
+            for (String number : new String[] {"187", "3351"}) {
+                org.json.JSONObject reading = new org.json.JSONObject().put("number", number);
+                cursor.addRow(
+                        new Object[] {
+                            "test",
+                            at,
+                            new org.json.JSONObject().put("reading", reading).toString(),
+                            null,
+                            0,
+                            null,
+                            null,
+                            at - 2000
+                        });
+            }
+            assertTrue(cursor.moveToFirst());
+            RecorderStore.Row shortPlate = new RecorderStore.Row(cursor);
+            assertEquals("・1 87", shortPlate.number());
+            assertEquals("11/30 23:59:59〜12/01 00:00:01", Screen.interval(shortPlate));
+            assertEquals("2026年11月30日(月)", Screen.DAY.format(Screen.firstSeen(shortPlate)));
+            assertTrue(cursor.moveToNext());
+            assertEquals("33-51", new RecorderStore.Row(cursor).number());
+        }
+        Bitmap frame = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888);
+        frame.eraseColor(android.graphics.Color.BLACK);
+        Paint paint = new Paint();
+        paint.setColor(android.graphics.Color.WHITE);
+        new Canvas(frame).drawRect(80, 80, 160, 120, paint);
+        java.io.ByteArrayOutputStream jpeg = new java.io.ByteArrayOutputStream();
+        assertTrue(frame.compress(Bitmap.CompressFormat.JPEG, 95, jpeg));
+        frame.recycle();
+        Bitmap crop =
+                VehicleThumbnail.crop(
+                        jpeg.toByteArray(), new org.json.JSONArray(new int[] {480, 360, 480, 180}));
+        assertNotNull(crop);
+        assertEquals(80, crop.getWidth());
+        assertEquals(40, crop.getHeight());
+        assertTrue(android.graphics.Color.red(crop.getPixel(40, 20)) > 240);
+        crop.recycle();
+    }
+
+    @Test
     public void trackingAndZoom() {
         Tracker tracker = new Tracker();
         Tracker.Track a = tracker.update(Collections.singletonList(hit()), 0).get(0);

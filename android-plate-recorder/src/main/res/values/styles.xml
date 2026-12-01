@@ -1,3 +1,3 @@
 <resources><style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
-<item name="android:fontFamily">sans-serif</item><item name="android:colorAccent">#61D6B2</item><item name="android:windowBackground">#101C20</item><item name="android:windowLightStatusBar">false</item><item name="android:statusBarColor">#101C20</item><item name="android:navigationBarColor">#101C20</item>
+<item name="android:fontFamily">sans-serif</item><item name="android:colorAccent">#8CABFF</item><item name="android:windowBackground">#111318</item><item name="android:windowLightStatusBar">false</item><item name="android:statusBarColor">#111318</item><item name="android:navigationBarColor">#111318</item>
 </style></resources>

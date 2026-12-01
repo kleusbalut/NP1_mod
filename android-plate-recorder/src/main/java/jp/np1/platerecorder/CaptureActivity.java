@@ -20,7 +20,7 @@ public class CaptureActivity extends Screen
     FrameLayout stage, viewport;
     TextureView preview;
     Overlay overlay;
-    TextView state, zoomLabel, debug, heading, destination;
+    TextView state, zoomLabel, debug, destination;
     LinearLayout cards;
     Camera camera;
     PlateEngine engine;
@@ -82,36 +82,25 @@ public class CaptureActivity extends Screen
                     if (r - l != or - ol || b - t != ob - ot) fit();
                 });
         LinearLayout rail = column();
-        pad(rail, 12, 10);
+        rail.setPadding(d(railInset()), d(5), d(5), 0);
+        rail.setBackgroundColor(PANEL);
         weight(split, rail, .37f);
-        railNav(rail, false);
-        heading = railHeading(rail, "検出履歴");
-        ScrollView scroll = new ScrollView(this);
+        ScrollView scroll = new HistoryScroll(this);
         scroll.setVerticalScrollBarEnabled(false);
         rail.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         cards = column();
         scroll.addView(cards);
-        LinearLayout footer = line();
-        pad(footer, 10, 0);
-        footer.setBackground(shape(0xff1b302f, 12, 0));
-        footer.addView(icon(R.drawable.ic_device, MINT), d(18), d(18));
-        destination = label("", 12, INK);
-        pad(destination, 8, 0);
-        destination.setSingleLine();
-        destination.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        footer.addView(destination, new LinearLayout.LayoutParams(0, -2, 1));
-        footer.addView(icon(R.drawable.ic_chevron, MUTED), d(16), d(16));
-        footer.setOnClickListener(v -> openScreen(SettingsActivity.class));
-        footer.setContentDescription("送信先を選ぶ");
-        LinearLayout.LayoutParams bottom = new LinearLayout.LayoutParams(-1, d(40));
-        bottom.topMargin = d(6);
-        rail.addView(footer, bottom);
+        railNav(rail, false);
+        destination = tag("", Gravity.TOP | Gravity.RIGHT);
+        destination.setTextColor(INK);
+        destination.setContentDescription("送信先を選ぶ");
+        destination.setOnClickListener(v -> openScreen(SettingsActivity.class));
     }
 
     TextView tag(String s, int gravity) {
         TextView v = label(s, 12, INK);
         pad(v, 12, 7);
-        v.setBackground(shape(0xe017262b, 16, 0));
+        v.setBackground(shape(0xe61b1f26, 6, 0));
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, gravity);
         lp.setMargins(d(12), d(12), d(12), d(12));
         stage.addView(v, lp);
@@ -454,20 +443,17 @@ public class CaptureActivity extends Screen
     void refresh(boolean animate) {
         cards.removeAllViews();
         List<RecorderStore.Row> rows = db.recent(24, 0);
-        heading.setText(
-                rows.size() == 24 ? "24+" : String.format(Locale.ROOT, "%02d", rows.size()));
         if (rows.isEmpty()) emptyHistory(cards);
         String day = "";
-        java.text.SimpleDateFormat fmt = new java.text.SimpleDateFormat("M月d日  EEEE", Locale.JAPAN);
         for (RecorderStore.Row row : rows) {
-            String date = fmt.format(new Date(row.at));
+            String date = DAY.format(firstSeen(row));
             if (!date.equals(day)) {
-                dayLabel(cards, date);
+                dayLabel(cards, date, dayTotal(row));
                 day = date;
             }
             LinearLayout card = recordCard(row, false);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.topMargin = d(5);
+            lp.topMargin = d(8);
             cards.addView(card, lp);
             card.setOnClickListener(v -> detail(row));
             if (animate && row == rows.get(0)) {

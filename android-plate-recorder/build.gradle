@@ -6,8 +6,8 @@ android {
         applicationId 'jp.np1.platerecorder'
         minSdk 26
         targetSdk 35
-        versionCode 1
-        versionName '0.7.0'
+        versionCode 2
+        versionName '0.7.1'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     compileOptions {
@@ -23,7 +23,15 @@ tasks.register('stagePlateAssets', Sync) {
     }
     into layout.buildDirectory.dir('generated/plateAssets')
 }
-tasks.named('preBuild').configure { dependsOn 'stagePlateAssets' }
+// Use the same night basemap in the Android and web renderers.
+android.sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/mapAssets')
+tasks.register('stageMapStyle', Exec) {
+    def output = layout.buildDirectory.file('generated/mapAssets/map/night.json').get().asFile
+    inputs.files('../frontend/src/services/vector-style.ts', 'tools/stage-map.mjs')
+    outputs.file(output)
+    commandLine 'node', file('tools/stage-map.mjs'), output
+}
+tasks.named('preBuild').configure { dependsOn 'stagePlateAssets', 'stageMapStyle' }
 dependencies {
     implementation 'org.tensorflow:tensorflow-lite:2.17.0'
     implementation 'org.maplibre.gl:android-sdk:12.3.1'

@@ -8,7 +8,7 @@ final class Tracker {
     static final class Track {
         final int id;
         RectF box;
-        long seen;
+        long seen, agreementStart;
         int agreement;
         boolean saved;
         PlateEngine.Hit previous, hit;
@@ -62,6 +62,7 @@ final class Tracker {
                                         ? best.agreement + 1
                                         : 1)
                                 : 0;
+                if (best.agreement <= 1) best.agreementStart = now;
                 best.previous = best.hit;
             }
             best.hit = hit;

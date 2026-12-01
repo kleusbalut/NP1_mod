@@ -21,7 +21,7 @@ final class RecorderStore extends SQLiteOpenHelper {
     }
 
     private RecorderStore(Context c) {
-        super(c, "recorder.db", null, 1);
+        super(c, "recorder.db", null, 2);
     }
 
     public void onCreate(SQLiteDatabase db) {
@@ -31,13 +31,18 @@ final class RecorderStore extends SQLiteOpenHelper {
         db.execSQL(
                 "CREATE TABLE observation(event TEXT PRIMARY KEY, at INTEGER NOT NULL, payload TEXT"
                     + " NOT NULL, jpeg BLOB NOT NULL, receiver TEXT, sent INTEGER NOT NULL DEFAULT"
-                    + " 0, error TEXT)");
-        db.execSQL("CREATE INDEX chronology ON observation(at DESC)");
+                    + " 0, error TEXT, first_at INTEGER NOT NULL)");
+        db.execSQL("CREATE INDEX chronology ON observation(first_at DESC)");
         db.execSQL("CREATE INDEX outbox ON observation(receiver,sent,at)");
     }
 
     public void onUpgrade(SQLiteDatabase db, int from, int to) {
-        throw new IllegalStateException("Unknown database version");
+        if (from == 1 && to == 2) {
+            db.execSQL("ALTER TABLE observation ADD COLUMN first_at INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("UPDATE observation SET first_at=at");
+            db.execSQL("DROP INDEX chronology");
+            db.execSQL("CREATE INDEX chronology ON observation(first_at DESC)");
+        } else throw new IllegalStateException("Unknown database version");
     }
 
     static final class Destination {
@@ -79,7 +84,7 @@ final class RecorderStore extends SQLiteOpenHelper {
 
     static final class Row {
         final String event, receiver, name, error;
-        final long at;
+        final long at, firstAt;
         final JSONObject payload, reading;
         final boolean sent, rejected;
 
@@ -93,6 +98,7 @@ final class RecorderStore extends SQLiteOpenHelper {
             rejected = c.getInt(4) < 0;
             name = c.getString(5);
             error = c.getString(6);
+            firstAt = c.getLong(7);
         }
 
         String status() {
@@ -107,9 +113,9 @@ final class RecorderStore extends SQLiteOpenHelper {
 
         String number() {
             String n = reading.optString("number");
-            return n.length() == 4
-                    ? n.substring(0, 2) + "-" + n.substring(2)
-                    : "・・・・".substring(n.length()) + n;
+            if (n.isEmpty() || n.length() > 4) return "";
+            String padded = "・・・・".substring(n.length()) + n;
+            return padded.substring(0, 2) + (n.length() == 4 ? "-" : " ") + padded.substring(2);
         }
     }
 
@@ -118,15 +124,23 @@ final class RecorderStore extends SQLiteOpenHelper {
         try (Cursor c =
                 getReadableDatabase()
                         .rawQuery(
-                                "SELECT event,at,payload,receiver,sent,name,error FROM observation"
-                                        + " o LEFT JOIN receiver r ON r.id=o.receiver ORDER BY at"
-                                        + " DESC,event LIMIT ? OFFSET ?",
+                                "SELECT event,at,payload,receiver,sent,name,error,first_at FROM"
+                                    + " observation o LEFT JOIN receiver r ON r.id=o.receiver ORDER"
+                                    + " BY first_at DESC,event LIMIT ? OFFSET ?",
                                 new String[] {"" + limit, "" + offset})) {
             while (c.moveToNext()) out.add(new Row(c));
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }
         return out;
+    }
+
+    int countBetween(long start, long end) {
+        return (int)
+                android.database.DatabaseUtils.longForQuery(
+                        getReadableDatabase(),
+                        "SELECT COUNT(*) FROM observation WHERE first_at >= ? AND first_at < ?",
+                        new String[] {Long.toString(start), Long.toString(end)});
     }
 
     static String same(String a, String b) {
@@ -170,6 +184,7 @@ final class RecorderStore extends SQLiteOpenHelper {
         ContentValues v = new ContentValues();
         v.put("event", event);
         v.put("at", at);
+        v.put("first_at", at - (track.seen - track.agreementStart));
         v.put("payload", data.toString());
         v.put("jpeg", photo.toByteArray());
         if (!target.isEmpty()) v.put("receiver", target);

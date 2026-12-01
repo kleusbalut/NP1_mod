@@ -8,21 +8,52 @@ import android.os.Bundle;
 import android.view.*;
 import android.widget.*;
 
-import java.text.DateFormat;
-import java.text.SimpleDateFormat;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 abstract class Screen extends Activity {
-    static final int BG = 0xff101b20,
-            PANEL = 0xff192a30,
-            LINE = 0xff30434a,
-            INK = 0xfff1f5ef,
-            MUTED = 0xffa3b9ba,
-            MINT = 0xff79e5bf,
-            PAPER = 0xfff3f4e8,
-            GREEN = 0xff214e3a;
+    static final int BG = 0xff111318,
+            PANEL = 0xff1b1f26,
+            LINE = 0xff2d333c,
+            INK = 0xffe6e9ee,
+            MUTED = 0xffa2acbb,
+            ACCENT = 0xff8cabff,
+            MINT = 0xff6fcf9f;
+    static final float RAIL = 1f / 2.25f;
+    static final ZoneId JST = ZoneId.of("Asia/Tokyo");
+    static final DateTimeFormatter DAY = format("yyyy年M月d日(E)"),
+            TIME = format("MM/dd HH:mm:ss"),
+            CLOCK = format("HH:mm:ss");
+
+    private static DateTimeFormatter format(String pattern) {
+        return DateTimeFormatter.ofPattern(pattern, Locale.JAPAN).withZone(JST);
+    }
+
+    static Instant firstSeen(RecorderStore.Row r) {
+        return Instant.ofEpochMilli(r.firstAt);
+    }
+
+    static String interval(RecorderStore.Row r) {
+        Instant start = firstSeen(r), end = Instant.ofEpochMilli(r.at);
+        String time = TIME.format(start);
+        if (time.equals(TIME.format(end))) return time;
+        return time + "〜" + (DAY.format(start).equals(DAY.format(end)) ? CLOCK : TIME).format(end);
+    }
+
+    int dayTotal(RecorderStore.Row row) {
+        LocalDate day = firstSeen(row).atZone(JST).toLocalDate();
+        return db.countBetween(
+                day.atStartOfDay(JST).toInstant().toEpochMilli(),
+                day.plusDays(1).atStartOfDay(JST).toInstant().toEpochMilli());
+    }
+
     LinearLayout root;
     RecorderStore db;
+
+    int railInset() {
+        return getResources().getConfiguration().screenWidthDp >= 1100 ? 16 : 8;
+    }
 
     int d(float v) {
         return Math.round(getResources().getDisplayMetrics().density * v);
@@ -75,7 +106,7 @@ abstract class Screen extends Activity {
     }
 
     TextView action(String s, Runnable run) {
-        TextView v = label(s, 14, MINT);
+        TextView v = label(s, 14, ACCENT);
         v.setGravity(Gravity.CENTER);
         pad(v, 10, 0);
         v.setMinHeight(d(44));
@@ -118,64 +149,63 @@ abstract class Screen extends Activity {
 
     void railNav(LinearLayout rail, boolean map) {
         LinearLayout nav = line();
-        LinearLayout modes = line();
-        pad(modes, 3, 3);
-        modes.setBackground(shape(0xff0b1518, 14, LINE));
-        nav.addView(modes, new LinearLayout.LayoutParams(0, d(41), 1));
-        for (int i = 0; i < 2; i++) {
-            boolean isMap = i == 1, active = isMap == map;
-            String name = isMap ? "地図" : "カメラ";
+        View rule = new View(this);
+        rule.setBackgroundColor(LINE);
+        rail.addView(rule, -1, d(1));
+        for (int i = 0; i < 3; i++) {
+            String name = new String[] {"カメラ", "地図", "設定"}[i];
+            int iconId =
+                    new int[] {R.drawable.ic_camera, R.drawable.ic_map, R.drawable.ic_settings}[i];
+            Class<?> target =
+                    new Class<?>[] {
+                                CaptureActivity.class, HistoryActivity.class, SettingsActivity.class
+                            }
+                            [i];
+            boolean active = i == (map ? 1 : 0);
+            int color = active ? ACCENT : MUTED;
+            LinearLayout cell = column();
+            View indicator = new View(this);
+            if (active) indicator.setBackgroundColor(ACCENT);
+            cell.addView(indicator, -1, d(2));
             LinearLayout tab = line();
             tab.setGravity(Gravity.CENTER);
-            tab.setFocusable(true);
-            tab.setSelected(active);
-            tab.setContentDescription(name);
-            tab.setOnClickListener(
-                    v -> openScreen(isMap ? HistoryActivity.class : CaptureActivity.class));
-            int color = active ? 0xff12362c : MUTED;
-            if (active) tab.setBackground(shape(MINT, 11, 0));
-            tab.addView(
-                    icon(isMap ? R.drawable.ic_map : R.drawable.ic_camera, color), d(16), d(16));
+            tab.addView(icon(iconId, color), d(16), d(16));
             TextView title = label(name, 12, color);
-            title.setTypeface(Typeface.DEFAULT_BOLD);
             title.setPadding(d(5), 0, 0, 0);
             tab.addView(title);
-            weight(modes, tab, 1);
+            cell.addView(tab, -1, -1);
+            cell.setFocusable(true);
+            cell.setSelected(active);
+            cell.setContentDescription(name);
+            cell.setOnClickListener(v -> openScreen(target));
+            weight(nav, cell, 1);
         }
-        LinearLayout.LayoutParams gear = new LinearLayout.LayoutParams(d(41), d(41));
-        gear.leftMargin = d(8);
-        nav.addView(
-                iconAction(R.drawable.ic_settings, "設定", () -> openScreen(SettingsActivity.class)),
-                gear);
-        rail.addView(nav);
+        rail.addView(nav, -1, d(44));
     }
 
-    TextView railHeading(LinearLayout rail, String title) {
-        LinearLayout row = line();
-        row.setPadding(0, d(17), 0, d(9));
-        TextView heading = label(title, 20, INK);
-        heading.setTypeface(Typeface.DEFAULT_BOLD);
-        row.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView count = label("", 12, MINT);
-        count.setTypeface(Typeface.MONOSPACE);
-        row.addView(count);
-        rail.addView(row);
-        return count;
-    }
-
-    void dayLabel(LinearLayout parent, String day) {
-        TextView date = label(day, 11, MUTED);
-        date.setLetterSpacing(.06f);
-        date.setPadding(d(2), d(9), 0, d(2));
-        parent.addView(date);
+    void dayLabel(LinearLayout parent, String day, int total) {
+        LinearLayout header = line();
+        pad(header, 10, 9);
+        TextView date = label(day, 13, INK);
+        date.setTypeface(Typeface.DEFAULT_BOLD);
+        header.addView(date, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(label(total + " 件", 12, MUTED));
+        LinearLayout section = column();
+        section.setTag(HistoryScroll.DAY_HEADING);
+        section.setBackgroundColor(PANEL);
+        section.addView(header);
+        View rule = new View(this);
+        rule.setBackgroundColor(LINE);
+        section.addView(rule, -1, d(1));
+        parent.addView(section);
     }
 
     void emptyHistory(LinearLayout parent) {
         LinearLayout empty = column();
         empty.setGravity(Gravity.CENTER);
         empty.setPadding(d(8), d(22), d(8), d(14));
-        ImageView scanner = icon(R.drawable.ic_scan, MINT);
-        scanner.setBackground(shape(0xff1b3533, 14, 0));
+        ImageView scanner = icon(R.drawable.ic_scan, ACCENT);
+        scanner.setBackground(shape(0xff222c47, 14, 0));
         pad(scanner, 11, 11);
         empty.addView(scanner, d(46), d(46));
         TextView text = label("まだ記録がありません", 14, MUTED);
@@ -186,81 +216,64 @@ abstract class Screen extends Activity {
 
     LinearLayout recordCard(RecorderStore.Row r, boolean selected) {
         LinearLayout card = line();
-        pad(card, 10, 8);
-        card.setBackground(shape(selected ? 0xff23403e : PANEL, 12, selected ? MINT : LINE));
-        LinearLayout plate = column();
-        plate.setGravity(Gravity.CENTER);
-        plate.setBackground(shape(PAPER, 5, 0));
-        pad(plate, 5, 3);
-        TextView upper =
-                label(
-                        (r.reading.optString("region") + " " + r.reading.optString("class")).trim(),
-                        11,
-                        GREEN);
-        LinearLayout lower = line();
-        TextView kana = label(r.reading.optString("kana") + " ", 12, GREEN);
-        TextView number = label(r.number(), 22, GREEN);
-        number.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
-        upper.setGravity(Gravity.CENTER);
-        lower.setGravity(Gravity.CENTER);
-        plate.addView(upper);
-        lower.addView(kana);
-        lower.addView(number);
-        plate.addView(lower);
-        FrameLayout plateFrame = new FrameLayout(this);
-        plateFrame.addView(plate, -1, -1);
-        for (int gravity : new int[] {Gravity.LEFT, Gravity.RIGHT}) {
-            View bolt = new View(this);
-            bolt.setBackground(shape(0xff9daf9f, 2, 0));
-            FrameLayout.LayoutParams at =
-                    new FrameLayout.LayoutParams(d(3), d(3), gravity | Gravity.TOP);
-            at.setMargins(d(6), d(6), d(6), 0);
-            plateFrame.addView(bolt, at);
-        }
-        card.addView(plateFrame, d(105), d(50));
+        int railWidth =
+                Math.round(
+                        getResources().getConfiguration().screenWidthDp
+                                * (this instanceof CaptureActivity ? .37f : RAIL));
+        boolean compact = railWidth < 490;
+        int plateWidth = Math.min(132, Math.max(76, Math.round(railWidth * .265f)));
+        pad(card, compact ? 7 : 12, compact ? 6 : 10);
+        card.setBackground(shape(PANEL, 8, selected ? ACCENT : LINE));
+        card.addView(new PlateBadge(this, r), d(plateWidth), d(plateWidth / 2f));
+        VehicleThumbnail crop = new VehicleThumbnail(this, r);
+        crop.setContentDescription(r.number() + " の切り抜き画像を開く");
+        crop.setOnClickListener(v -> detail(r));
+        crop.setBackground(shape(PANEL, 5, 0));
+        crop.setClipToOutline(true);
+        LinearLayout.LayoutParams photoSize =
+                new LinearLayout.LayoutParams(d(plateWidth * .58f), d(plateWidth / 2f));
+        photoSize.leftMargin = d(compact ? 4 : 6);
+        card.addView(crop, photoSize);
+
         LinearLayout meta = column();
-        pad(meta, 8, 0);
-        meta.setGravity(Gravity.CENTER_VERTICAL);
-        meta.addView(
+        meta.setPadding(d(compact ? 7 : 14), 0, 0, 0);
+        RecordFacts facts = new RecordFacts(this);
+        int fontSize = compact ? 11 : 12;
+        facts.addView(label(interval(r), fontSize, MUTED));
+        facts.addView(label(r.payload.optInt("sightings") + "回検出", fontSize, MUTED));
+        facts.addView(
                 label(
-                        new SimpleDateFormat("HH:mm:ss", Locale.JAPAN).format(new Date(r.at)),
-                        15,
-                        INK));
-        TextView status = label(r.status(), 11, MUTED);
-        status.setSingleLine();
-        status.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        status.setPadding(0, d(3), 0, 0);
-        meta.addView(status);
+                        "精度 " + Math.round(r.reading.optDouble("confidence") * 100) + "%",
+                        fontSize,
+                        MUTED));
+        boolean hasFix = r.payload.optJSONObject("location") != null;
+        facts.addView(label(hasFix ? "位置あり" : "位置なし", fontSize, hasFix ? MUTED : 0xffe2b56c));
+        meta.addView(facts, -1, -2);
+
+        LinearLayout image = line();
+        image.setMinimumHeight(d(compact ? 28 : 32));
+        image.setFocusable(true);
+        image.setContentDescription("画像を見る");
+        image.setOnClickListener(v -> detail(r));
+        image.addView(icon(R.drawable.ic_image, ACCENT), d(14), d(14));
+        TextView link = label("画像を見る", 12, ACCENT);
+        link.setTypeface(Typeface.DEFAULT_BOLD);
+        link.setPadding(d(5), 0, 0, 0);
+        image.addView(link);
+        meta.addView(image);
         card.addView(meta, new LinearLayout.LayoutParams(0, -2, 1));
-        if (getResources().getConfiguration().screenWidthDp * .37 >= 270) {
-            VehicleThumbnail thumbnail = new VehicleThumbnail(this, r);
-            thumbnail.setBackground(shape(0xff2e4347, 7, 0));
-            thumbnail.setClipToOutline(true);
-            card.addView(thumbnail, d(40), d(46));
-        }
         return card;
     }
 
     void detail(RecorderStore.Row r) {
         LinearLayout body = column();
-        pad(body, 16, 10);
-        ImageView photo = new ImageView(this);
-        photo.setAdjustViewBounds(true);
-        byte[] bytes = db.image(r.event);
-        photo.setImageBitmap(BitmapFactory.decodeByteArray(bytes, 0, bytes.length));
-        body.addView(photo, -1, d(165));
-        TextView info =
+        pad(body, 16, 12);
+        body.setBackground(shape(PANEL, 12, LINE));
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout header = line();
+        TextView title =
                 label(
-                        DateFormat.getDateTimeInstance().format(new Date(r.at))
-                                + "   ·   "
-                                + r.status()
-                                + (r.error != null ? "\n" + r.error : ""),
-                        13,
-                        MUTED);
-        pad(info, 0, 6);
-        body.addView(info);
-        new AlertDialog.Builder(this)
-                .setTitle(
                         (r.reading.optString("region")
                                         + " "
                                         + r.reading.optString("class")
@@ -268,10 +281,73 @@ abstract class Screen extends Activity {
                                         + r.reading.optString("kana")
                                         + " "
                                         + r.number())
-                                .trim())
-                .setView(body)
-                .setPositiveButton("閉じる", null)
-                .show();
+                                .trim(),
+                        20,
+                        INK);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(action("閉じる", dialog::dismiss));
+        body.addView(header);
+        LinearLayout images = line();
+        ImageView photo = new ImageView(this);
+        photo.setContentDescription("撮影画像");
+        byte[] bytes = db.image(r.event);
+        org.json.JSONArray box = r.payload.optJSONArray("box");
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inMutable = true;
+        Bitmap full = BitmapFactory.decodeByteArray(bytes, 0, bytes.length, options);
+        Bitmap crop = VehicleThumbnail.crop(bytes, box);
+        if (full != null && crop != null) {
+            Canvas canvas = new Canvas(full);
+            canvas.scale(full.getWidth() / 1920f, full.getHeight() / 1080f);
+            Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+            stroke.setColor(0xffe8590c);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(4);
+            canvas.drawRect(
+                    box.optInt(0) - 2,
+                    box.optInt(1) - 2,
+                    box.optInt(0) + box.optInt(2) + 2,
+                    box.optInt(1) + box.optInt(3) + 2,
+                    stroke);
+        }
+        photo.setImageBitmap(full);
+        weight(images, photo, 2.5f);
+        if (crop != null) {
+            LinearLayout inset = column();
+            inset.setGravity(Gravity.CENTER);
+            pad(inset, 8, 0);
+            inset.addView(label("検出部分", 12, MUTED));
+            ImageView enlarged = new ImageView(this);
+            enlarged.setContentDescription("プレートの切り抜き");
+            enlarged.setImageBitmap(crop);
+            inset.addView(enlarged, -1, d(95));
+            weight(images, inset, 1);
+        }
+        body.addView(
+                images, -1, d(Math.min(330, getResources().getConfiguration().screenHeightDp / 2)));
+        Instant captured = Instant.ofEpochMilli(r.at);
+        TextView info =
+                label(
+                        DAY.format(captured)
+                                + " "
+                                + CLOCK.format(captured)
+                                + "   ·   "
+                                + r.status()
+                                + (r.error != null ? "\n" + r.error : ""),
+                        13,
+                        MUTED);
+        pad(info, 0, 6);
+        body.addView(info);
+        dialog.setContentView(body);
+        Window window = dialog.getWindow();
+        window.setBackgroundDrawableResource(android.R.color.transparent);
+        window.getDecorView()
+                .setSystemUiVisibility(getWindow().getDecorView().getSystemUiVisibility());
+        window.setLayout(
+                Math.min(d(960), Math.round(root.getWidth() * .90f)),
+                WindowManager.LayoutParams.WRAP_CONTENT);
+        dialog.show();
     }
 
     void toast(String message) {
