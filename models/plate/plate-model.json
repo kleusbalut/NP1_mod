@@ -383,7 +383,7 @@
         ]
       }
     },
-    "fullOcrEvery": 3,
+    "fullOcrEvery": 2,
     "numericVerifier": {
       "weights": [
         0.1579340100288391,
@@ -418,7 +418,7 @@
       "retryLocalized": true,
       "parallelLocalized": true
     },
-    "fullOcrMinWidth": 70,
+    "fullOcrMinWidth": 55,
     "minCropWidth": 35,
     "minDetectionScore": 0.31,
     "crowdedOcrInterval": 4,

@@ -15,7 +15,7 @@ final class Overlay extends View {
         Mark(Tracker.Track t) {
             box = new RectF(t.box);
             saved = t.saved;
-            String n = t.saved ? t.previous.number : t.hit.number;
+            String n = t.saved ? t.number : t.hit.number;
             label = "#" + t.id + "  " + t.state() + (n.isEmpty() ? "" : "   " + n);
         }
     }

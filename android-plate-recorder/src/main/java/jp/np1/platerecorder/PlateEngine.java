@@ -105,7 +105,11 @@ final class PlateEngine implements AutoCloseable {
         }
     }
 
-    private final Model detector, reader;
+    private static final java.util.regex.Pattern CLASS_SUFFIX =
+            java.util.regex.Pattern.compile("[^0-9A-Z]{0,4}([0-9][0-9ACFHKLMPXY]{2})");
+    private final Model detector, reader, textReader;
+    private final JSONArray dictionary;
+    private final Set<String> regions = new HashSet<>(), designators = new HashSet<>();
     private final JSONArray heads;
     long detectMs, ocrMs;
 
@@ -114,6 +118,29 @@ final class PlateEngine implements AutoCloseable {
                 Scanner scanner = new Scanner(in, "UTF-8").useDelimiter("\\A")) {
             heads = new JSONObject(scanner.next()).getJSONObject("ocr").getJSONArray("heads");
         }
+        try (InputStream in = assets.open("ppocrv5_r2-dictionary.json");
+                Scanner scanner = new Scanner(in, "UTF-8").useDelimiter("\\A")) {
+            dictionary = new JSONArray(scanner.next());
+        }
+        for (int i = 0; i < heads.length(); i++) {
+            JSONObject head = heads.getJSONObject(i);
+            Set<String> values;
+            switch (head.getString("field")) {
+                case "region":
+                    values = regions;
+                    break;
+                case "kana":
+                    values = designators;
+                    break;
+                default:
+                    continue;
+            }
+            JSONArray labels = head.getJSONArray("labels");
+            for (int j = 0; j < labels.length(); j++) values.add(labels.getString(j));
+        }
+        regions.remove("");
+        for (char letter : "ABEKMTYH".toCharArray()) designators.add(String.valueOf(letter));
+        textReader = new Model(assets, "ppocrv6s_r4_w128.tflite");
         detector = new Model(assets, "detector.tflite");
         reader = new Model(assets, "ocr.tflite");
     }
@@ -170,8 +197,24 @@ final class PlateEngine implements AutoCloseable {
     }
 
     private void read(Bitmap frame, Hit hit) throws JSONException {
+        readPrimary(frame, hit, .06f);
+        if (hit.number.isEmpty() && hit.box.width() * frame.getWidth() >= 35) {
+            Hit retry = new Hit(hit.box, hit.score);
+            readPrimary(frame, retry, .10f);
+            if (!retry.number.isEmpty() && retry.confidence >= .72f) {
+                hit.number = retry.number;
+                hit.confidence = retry.confidence;
+                if (hit.region.isEmpty()) hit.region = retry.region;
+                if (hit.classification.isEmpty()) hit.classification = retry.classification;
+                if (hit.kana.isEmpty()) hit.kana = retry.kana;
+            }
+        }
+        readDetails(frame, hit);
+    }
+
+    private void readPrimary(Bitmap frame, Hit hit, float margin) throws JSONException {
         RectF crop = new RectF(hit.box);
-        crop.inset(-.06f * crop.width(), -.06f * crop.height());
+        crop.inset(-margin * crop.width(), -margin * crop.height());
         crop.intersect(0, 0, 1, 1);
         float sx = reader.width / crop.width(), sy = reader.height / crop.height();
         reader.run(
@@ -226,7 +269,96 @@ final class PlateEngine implements AutoCloseable {
         hit.confidence = serialConfidence;
     }
 
+    private void readDetails(Bitmap frame, Hit hit) throws JSONException {
+        if (!hit.number.isEmpty() && hit.box.width() * frame.getWidth() >= 55) {
+            String top = readText(frame, hit.box, .01f, -.02f, .99f, .43f);
+            for (String region : regions) {
+                if (!top.startsWith(region)) continue;
+                String tail = top.substring(region.length());
+                if (tail.isEmpty() || tail.matches("[0-9?][0-9ACFHKLMPXY?]{0,2}")) {
+                    hit.region = region;
+                    if (!tail.isEmpty() && !tail.contains("?")) hit.classification = tail;
+                    break;
+                }
+            }
+            if (hit.classification.isEmpty()) {
+                java.util.regex.Matcher suffix = CLASS_SUFFIX.matcher(top);
+                if (suffix.matches()) hit.classification = suffix.group(1);
+            }
+            if (hit.region.isEmpty()) {
+                String region = readText(frame, hit.box, .14f, -.01f, .55f, .38f);
+                if (regions.contains(region)) hit.region = region;
+            }
+            String mark = readText(frame, hit.box, 0, .44f, .24f, .91f);
+            if (designators.contains(mark) && !mark.isEmpty()) hit.kana = mark;
+        }
+    }
+
+    // Preserve the crop's aspect ratio, pad on the right with normalized zero
+    // and collapse CTC repeats before checking the plate vocabulary.
+    private String readText(Bitmap frame, RectF box, float l, float t, float r, float b)
+            throws JSONException {
+        Model m = textReader;
+        float x = (box.left + l * box.width()) * frame.getWidth();
+        float y = (box.top + t * box.height()) * frame.getHeight();
+        float w = (r - l) * box.width() * frame.getWidth();
+        float h = (b - t) * box.height() * frame.getHeight();
+        int used = Math.max(8, Math.min(m.width, Math.round(m.height * w / h)));
+        m.canvas.drawColor(0xff808080);
+        float sx = used / w, sy = m.height / h;
+        m.canvas.save();
+        m.canvas.clipRect(0, 0, used, m.height);
+        m.canvas.drawBitmap(
+                frame,
+                null,
+                new RectF(
+                        -x * sx,
+                        -y * sy,
+                        (frame.getWidth() - x) * sx,
+                        (frame.getHeight() - y) * sy),
+                m.filter);
+        m.canvas.restore();
+        m.bitmap.getPixels(m.pixels, 0, m.width, 0, 0, m.width, m.height);
+        m.input.clear();
+        for (int i = 0; i < m.pixels.length; i++) {
+            int pixel = m.pixels[i];
+            for (int shift = 16; shift >= 0; shift -= 8)
+                m.input.putFloat(i % m.width < used ? ((pixel >> shift) & 255) / 127.5f - 1f : 0f);
+        }
+        m.input.rewind();
+        m.output.clear();
+        m.net.run(m.input, m.output);
+        m.output.rewind();
+        java.nio.FloatBuffer probabilities = m.output.asFloatBuffer();
+        int labels = dictionary.length(), steps = probabilities.capacity() / labels;
+        StringBuilder text = new StringBuilder();
+        int previous = 0;
+        float peak = 0;
+        for (int step = 0; step <= steps; step++) {
+            int best = 0, offset = step * labels;
+            float score = 0;
+            if (step < steps) {
+                score = probabilities.get(offset);
+                for (int i = 1; i < labels; i++) {
+                    float value = probabilities.get(offset + i);
+                    if (value > score) {
+                        best = i;
+                        score = value;
+                    }
+                }
+            }
+            if (previous != best && previous != 0) {
+                text.append(peak < .88f ? "?" : dictionary.getString(previous));
+            }
+            peak = previous == best ? Math.max(peak, score) : score;
+            previous = best;
+        }
+        return java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
+                .replace(" ", "");
+    }
+
     public void close() {
+        textReader.close();
         reader.close();
         detector.close();
     }

@@ -50,6 +50,20 @@ func TestMobileHistorySurvivesRetryAndRestart(t *testing.T) {
 	if err != nil || bytes.Count(journal, []byte(got.ID)) != 2 {
 		t.Fatal("duplicate journal entry", err)
 	}
+	m.Revision = 4
+	m.Sightings = 4
+	m.LastSeen = m.At.Add(time.Second)
+	m.Reading.Kana = "Ｙ"
+	upgraded, err := NewStore(dir).ImportMobile(m, settings)
+	if err != nil || upgraded.ID != got.ID || upgraded.ImageID == got.ImageID || upgraded.Reading.Kana != "Y" {
+		t.Fatal(upgraded, err)
+	}
+	m.Revision = 2
+	m.Reading.Kana = ""
+	stale, err := store.ImportMobile(m, settings)
+	if err != nil || stale.Reading.Kana != "Y" || stale.ImageID != upgraded.ImageID {
+		t.Fatal(stale, err)
+	}
 	m.JPEG = m.JPEG[:len(m.JPEG)/2]
 	if _, err := store.ImportMobile(m, settings); !errors.Is(err, ErrMobileInput) {
 		t.Fatal("truncated photo accepted")

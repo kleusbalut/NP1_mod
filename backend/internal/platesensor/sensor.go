@@ -650,7 +650,9 @@ func (s *Sensor) expireFrames(now time.Time) {
 	// Keep the current representative and frames awaiting a GNSS fix.
 	pinned := map[string]bool{}
 	for _, track := range s.tracks {
-		pinned[track.representative().frame] = true
+		best := track.representative()
+		pinned[best.frame] = true
+		pinned[track.votes[best.reading.Number].photo.frame] = true
 	}
 	for _, p := range s.pending {
 		pinned[p.det.Frame] = true

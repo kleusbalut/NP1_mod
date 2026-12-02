@@ -18,7 +18,7 @@ import (
 // 「相模503 あ12-34」 is さがみ ご まる さん あ いち に さん よん.
 var digitYomi = [10]string{"まる", "いち", "に", "さん", "よん", "ご", "ろく", "なな", "はち", "きゅう"}
 
-var letterYomi = map[rune]string{'A': "えー", 'C': "しー", 'F': "えふ", 'H': "えいち", 'K': "けー", 'L': "える", 'M': "えむ", 'P': "ぴー", 'X': "えっくす", 'Y': "わい"}
+var letterYomi = map[rune]string{'A': "えー", 'B': "びー", 'E': "いー", 'T': "てぃー", 'C': "しー", 'F': "えふ", 'H': "えいち", 'K': "けー", 'L': "える", 'M': "えむ", 'P': "ぴー", 'X': "えっくす", 'Y': "わい"}
 
 // PlateKana are the hiragana the reader can output.
 const PlateKana = "あいうえかきくけこをさすせそたちつてとなにぬねのはひふほまみむめもやゆよらりるろわれ"
@@ -57,7 +57,11 @@ func Tokens(r plate.Reading) []string {
 		}
 	}
 	if r.Kana != "" {
-		out = append(out, r.Kana)
+		if yomi := letterYomi[[]rune(r.Kana)[0]]; yomi != "" {
+			out = append(out, yomi)
+		} else {
+			out = append(out, r.Kana)
+		}
 	}
 	n := r.Number
 	if n == "" || len(n) > 4 || strings.Trim(n, "0123456789") != "" {
@@ -95,7 +99,7 @@ func Vocabulary() []string {
 	for _, d := range digitYomi {
 		add(d)
 	}
-	for _, c := range "ACFHKLMPXY" {
+	for _, c := range "ABCEFHKLMPTXY" {
 		add(letterYomi[c])
 	}
 	for _, k := range PlateKana + Hiragana {

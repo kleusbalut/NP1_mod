@@ -92,9 +92,45 @@ public class RecorderTest {
         assertSame(a, tracker.update(Collections.singletonList(hit()), 250).get(0));
         assertTrue(a.ready());
         a.saved = true;
+        a.persisted = a.snapshot();
         assertFalse(tracker.update(Collections.singletonList(hit()), 500).get(0).ready());
         assertNotSame(a, tracker.update(Collections.singletonList(hit()), 5000).get(0));
         assertEquals(new Rect(320, 180, 960, 540), CaptureActivity.zoomCrop(1280, 720, 2));
+    }
+
+    @Test
+    public void laterFieldsImproveOneStoredEvent() throws Exception {
+        Tracker tracker = new Tracker();
+        RecorderStore db = RecorderStore.get(context);
+        Bitmap frame = Bitmap.createBitmap(64, 32, Bitmap.Config.ARGB_8888);
+        long start = System.currentTimeMillis();
+        Tracker.Track t = null;
+        for (int i = 0; i < 5; i++) {
+            PlateEngine.Hit h = hit();
+            if (i < 2 || i == 4) {
+                h.region = "";
+                h.classification = "";
+                h.kana = "";
+                h.confidence = .80f;
+            } else h.kana = "Y";
+            t = tracker.update(Collections.singletonList(h), 200L * i).get(0);
+            frame.eraseColor(i == 2 ? Color.WHITE : Color.BLACK);
+            if (t.photo == h && t.jpeg == null) t.jpeg = RecorderStore.encode(frame);
+            if (t.ready()) db.save("", t, frame, start + 200L * i, null);
+        }
+        RecorderStore.Row row = db.recent(1, 0).get(0);
+        assertEquals(t.event, row.event);
+        assertEquals("Y", row.reading.getString("kana"));
+        assertEquals("品川", row.reading.getString("region"));
+        assertEquals("300", row.reading.getString("class"));
+        assertEquals(.95, row.reading.getDouble("confidence"), .001);
+        byte[] image = db.image(t.event);
+        Bitmap best = BitmapFactory.decodeByteArray(image, 0, image.length);
+        assertTrue(Color.red(best.getPixel(5, 5)) > 245);
+        db.delivery(t.event, 0, 1, null);
+        assertFalse(db.recent(1, 0).get(0).sent);
+        best.recycle();
+        frame.recycle();
     }
 
     @Test

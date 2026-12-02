@@ -26,7 +26,8 @@ final class VehicleThumbnail extends ImageView {
     protected void onDraw(Canvas canvas) {
         if (!started) {
             started = true;
-            Bitmap ready = cache.get(row.event);
+            String key = row.event + "/" + row.payload.optInt("revision");
+            Bitmap ready = cache.get(key);
             if (ready != null) showCrop(ready);
             else
                 decoder.execute(
@@ -34,7 +35,7 @@ final class VehicleThumbnail extends ImageView {
                             byte[] bytes = RecorderStore.get(getContext()).image(row.event);
                             Bitmap stamp = crop(bytes, row.payload.optJSONArray("box"));
                             if (stamp == null) return;
-                            cache.put(row.event, stamp);
+                            cache.put(key, stamp);
                             post(() -> showCrop(stamp));
                         });
         }

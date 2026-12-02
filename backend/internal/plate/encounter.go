@@ -277,7 +277,8 @@ func combineTrack(out *Record, p Record) {
 	if out.Speech == "" {
 		out.Speech = p.Speech
 	}
-	if out.ImageID == "" && p.ImageID != "" {
+	if p.ImageID != "" && (out.ImageID == "" || p.ImageQuality > out.ImageQuality) {
+		out.ImageQuality = p.ImageQuality
 		out.ImageID, out.Box, out.ImageNote = p.ImageID, p.Box, p.ImageNote
 	}
 	for _, m := range p.Matches {

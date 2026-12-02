@@ -95,6 +95,9 @@ func TestExplicitFieldWidthIsRespected(t *testing.T) {
 }
 
 func TestShortClassificationNeedsRepeatedLengthConflict(t *testing.T) {
+	if !classLengthDisputed("53", map[string]int{"53": 8, "535": 1, "531": 1}, map[string]int{"53": 4}) {
+		t.Fatal("multiple longer readings disagree on the suffix but agree on the length")
+	}
 	for _, tc := range []struct {
 		description      string
 		winner           string
@@ -152,5 +155,42 @@ func TestDominantCompleteClassAcrossSustainedClearFrames(t *testing.T) {
 		if f.consensus(nil, .67, false) != "" {
 			t.Fatal("partial matching must be limited to class")
 		}
+	}
+}
+
+func TestFieldAcrossWidthsRequiresUnanimity(t *testing.T) {
+	var e fieldEvidence
+	e.observe("502", .96, "1", time.Now())
+	if e.acrossWidths(map[string]int{"502": 1}, map[string]int{"502": 1}) != "502" {
+		t.Fatal("clear agreeing exposures lost")
+	}
+	if e.acrossWidths(map[string]int{"500": 1}, map[string]int{"500": 1}) != "" || e.acrossWidths(nil, nil) != "" {
+		t.Fatal("missing or conflicting wide evidence")
+	}
+	e.observe("500", .85, "2", time.Now().Add(time.Second))
+	if e.acrossWidths(map[string]int{"502": 1}, map[string]int{"502": 1}) != "" {
+		t.Fatal("conflicting narrow evidence")
+	}
+}
+
+func TestConsistentClassRequiresIndependentAgreement(t *testing.T) {
+	var e fieldEvidence
+	narrow := map[string]int{"502": 5}
+	start := time.Unix(1, 0)
+	for i := range 5 {
+		e.observeAbove("502", .76, strconv.Itoa(i), start.Add(time.Duration(i)*200*time.Millisecond), .60)
+		if i < 4 && e.consistentClass(narrow, nil) != "" {
+			t.Fatal("early class")
+		}
+	}
+	if e.consistentClass(narrow, nil) != "502" {
+		t.Fatal("lost consistent class")
+	}
+	if e.consistentClass(narrow, map[string]int{"500": 1}) != "" {
+		t.Fatal("wide conflict")
+	}
+	e.observeAbove("500", .86, "5", start.Add(time.Second), .60)
+	if e.consistentClass(narrow, nil) != "" {
+		t.Fatal("narrow conflict")
 	}
 }

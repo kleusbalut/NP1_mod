@@ -1566,7 +1566,10 @@ class TextOCR {
     }
     if (!top_rects_.empty()) {
       auto top = top_read(main_, frame, W, H, box, classification.size() < 3, base_class.text);
-      if (!top.region.empty()) region = region.empty() || region == top.region ? top.region : "";
+      if (!top.region.empty()) {
+        region = region.empty() || region == top.region ? top.region : "";
+        if (!region.empty()) field_scores[0] = top.region_score;
+      }
       if (!top.classification.empty() && (top.class_override || (classification.empty() && top_class_fill_))) {
         classification = top.classification;
         field_scores[1] = top.class_score;
@@ -1630,7 +1633,7 @@ class TextOCR {
     return strong.size() > 1 ? LexMatch{} : best;
   }
 
-  struct TopRead { std::string region, classification; bool class_override = false; float class_score = 0; };
+  struct TopRead { std::string region, classification; bool class_override = false; float class_score = 0, region_score = 0; };
 
   // Region and class digits from whole top-row views. Each view is greedily decoded into tokens with the
   // per-token maximum probability vector; the leading name characters are aligned to every region name
@@ -1690,7 +1693,11 @@ class TextOCR {
       for (double v : total) normalizer += std::exp(-(v - total[best]));
       double posterior = 1. / normalizer;
       size_t length = region_names_[best].second.size();
-      if (total[best] / with_region <= top_max_cost_ * length && posterior >= top_posterior_) out.region = region_names_[best].first;
+      if (total[best] / with_region <= top_max_cost_ * length && posterior >= top_posterior_) {
+        out.region = region_names_[best].first;
+        const double likelihood = std::exp(-total[best] / (with_region * length));
+        out.region_score = static_cast<float>(std::min(posterior, likelihood));
+      }
     }
     if (!classes.empty()) {
       auto best = std::max_element(classes.begin(), classes.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
@@ -1970,6 +1977,9 @@ class Engine {
       const char* ppocr = std::getenv("NCC_PLATE_PPOCR");
       if (ppocr && std::strcmp(ppocr, "original") == 0) fast.clear();
       if (!fast.empty()) fast = (std::filesystem::path(cfg_.model_dir) / fast).string();
+      // Letter designators use the text recognizer's dictionary. The trained
+      // kana head has a fixed output size and must keep its original labels.
+      for (char designator : std::string("ABEKMTYH")) kana.emplace_back(1, designator);
       text_ocr_ = std::make_unique<TextOCR>(model, fast, dictionary, cfg_.model_dir, cfg_.text_ocr, regions, kana,
                                             use_gpu, gpu_cache, prepare_cache, min_confidence);
     }
@@ -2908,6 +2918,11 @@ class Engine {
     }
     std::array<float, 3> field_scores{};
     const auto verified = [&](json reading) {
+      // The whole-plate reader also sees the region on number-only passes.
+      // Admit only strong reads on a wide crop with the same main number.
+      if (b.w >= 70 && base_region.confidence >= .97f && reading.at("region") == "" &&
+          base_serial.confidence >= .75f && reading.at("number") == base_serial.text)
+        reading["region"] = base_region.text;
       if (evidence && !crop.empty()) {
         const auto begin = ProfileClock::now();
         const auto width = std::lround(b.w), height = std::lround(b.h);
@@ -2961,6 +2976,8 @@ class Engine {
         if (!classification.empty() && classification.size() < base_class.text.size() &&
             base_class.confidence >= .30f && base_class.text.compare(0, classification.size(), classification) == 0)
           (*evidence)["classPrefixConflict"] = true;
+        if (field_scores[2] >= .60f && !reading.at("kana").get_ref<const std::string&>().empty())
+          (*evidence)["textDesignator"] = true;
         (*evidence)["fieldScores"] = {std::max(field_scores[0], score("region", base_region)),
                                       std::max(field_scores[1], score("class", base_class)),
                                       std::max(field_scores[2], score("kana", base_kana))};

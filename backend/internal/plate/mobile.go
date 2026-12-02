@@ -3,6 +3,7 @@ package plate
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	jpegcodec "image/jpeg"
 	"os"
 	"path/filepath"
@@ -16,6 +17,8 @@ var ErrMobileInput = errors.New("スマホの認識データを確認してく�
 var mobileID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type MobileObservation struct {
+	Revision  int       `json:"revision,omitempty"`
+	LastSeen  time.Time `json:"lastSeen,omitempty"`
 	Receiver  string    `json:"receiver"`
 	Event     string    `json:"event"`
 	At        time.Time `json:"at"`
@@ -30,6 +33,13 @@ func (s *Store) ImportMobile(m MobileObservation, settings Settings) (Record, er
 	r := Normalize(m.Reading)
 	x, y, w, h := m.Box[0], m.Box[1], m.Box[2], m.Box[3]
 	now := s.clock()
+	last := m.LastSeen
+	if last.IsZero() {
+		last = m.At
+	}
+	if m.Revision < 0 || int64(m.Revision) > 1<<31-1 || last.Before(m.At) || last.After(now.Add(5*time.Minute)) {
+		return Record{}, ErrMobileInput
+	}
 	if !mobileID.MatchString(m.Event) || m.At.After(now.Add(5*time.Minute)) || Day(m.At) < Day(now.AddDate(0, 0, -settings.RetentionDays)) ||
 		!r.Readable() || r.Confidence != m.Reading.Confidence || !printable(r.Region) || utf8.RuneCountInString(r.Region) > 8 ||
 		(r.Class != "" && (!classPattern.MatchString(r.Class) || strings.ContainsRune(r.Class, '*'))) ||
@@ -54,12 +64,26 @@ func (s *Store) ImportMobile(m MobileObservation, settings Settings) (Record, er
 	if e = readDay(filepath.Join(s.recordsDir(), Day(m.At)+".jsonl"), known); e != nil && !errors.Is(e, os.ErrNotExist) {
 		return Record{}, e
 	}
-	if old, ok := known[id]; ok {
-		return old, nil
+	old, exists := known[id]
+	if exists {
+		if m.Revision <= old.MobileRevision {
+			return old, nil
+		}
+		if old.Reading.Number != r.Number || !old.FirstSeen.Equal(m.At) || last.Before(old.LastSeen) ||
+			m.Sightings < old.Sightings {
+			return Record{}, ErrMobileInput
+		}
 	}
-	record := Record{ID: id, Source: "android", ImageWidth: cfg.Width, ImageHeight: cfg.Height, FirstSeen: m.At, LastSeen: m.At, Sightings: m.Sightings, Reading: r, Display: r.Display(), Box: m.Box, Location: m.Location, Matches: []Match{}}
+	record := Record{ID: id, Source: "android", ImageWidth: cfg.Width, ImageHeight: cfg.Height, FirstSeen: m.At, LastSeen: last, MobileRevision: m.Revision, Sightings: m.Sightings, Reading: r, Display: r.Display(), Box: m.Box, Location: m.Location, Matches: []Match{}}
+	if exists {
+		record.Matches, record.Speech = old.Matches, old.Speech
+	}
 	record.addRuleMatches(settings)
-	record.ImageID, record.ImageNote = s.saveImage(id, id, func(string) ([]byte, error) { return m.JPEG, nil })
+	imageID := id
+	if m.Revision > 0 {
+		imageID = fmt.Sprintf("%s-%x", id, m.Revision)
+	}
+	record.ImageID, record.ImageNote = s.saveImage(imageID, id, func(string) ([]byte, error) { return m.JPEG, nil })
 	if record.ImageID == "" {
 		return Record{}, errors.New(record.ImageNote)
 	}

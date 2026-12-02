@@ -6,8 +6,8 @@ android {
         applicationId 'jp.np1.platerecorder'
         minSdk 26
         targetSdk 35
-        versionCode 3
-        versionName '0.8.0'
+        versionCode 4
+        versionName '0.9.0'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     compileOptions {
@@ -19,7 +19,7 @@ android {
 }
 tasks.register('stagePlateAssets', Sync) {
     from('../models/plate') {
-        include 'detector.tflite', 'ocr.tflite', 'plate-model.json', '*LICENSE*', '*LICENSING*', 'SOURCE.txt', 'notices/**'
+        include 'detector.tflite', 'ocr.tflite', 'ppocrv6s_r4_w128.tflite', 'ppocrv5_r2-dictionary.json', 'plate-model.json', '*LICENSE*', '*LICENSING*', 'SOURCE.txt', 'notices/**'
     }
     into layout.buildDirectory.dir('generated/plateAssets')
 }

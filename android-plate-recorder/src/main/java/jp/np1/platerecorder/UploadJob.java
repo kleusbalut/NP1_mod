@@ -142,11 +142,15 @@ public class UploadJob extends JobService {
 
         synchronized void send(RecorderStore db, RecorderStore.Destination d, String event)
                 throws Exception {
+            send(db.packet(event, d.id), d, event);
+        }
+
+        synchronized void send(JSONObject packet, RecorderStore.Destination d, String event)
+                throws Exception {
             if (!d.id.equals(receiver())) throw new IOException("登録したNP1と接続先が異なります");
             // Bootstrap also renews an expired session and reuses a valid cookie.
             csrf = request("/api/v1/auth/session", null, null).getString("csrf");
-            JSONObject reply =
-                    request("/api/v1/plate/mobile/records", db.packet(event, d.id), d.id);
+            JSONObject reply = request("/api/v1/plate/mobile/records", packet, d.id);
             if (!("mob-" + event).equals(reply.optString("id")))
                 throw new IOException("保存の確認に失敗しました");
         }
@@ -191,19 +195,23 @@ public class UploadJob extends JobService {
                             Endpoint server = session(d.origin);
                             for (String event : db.pending(d.id, 32)) {
                                 if (active != params) return;
+                                JSONObject packet = db.packet(event, d.id);
+                                int revision = packet.optInt("revision");
                                 try {
-                                    server.send(db, d, event);
-                                    db.result(event, null);
+                                    server.send(packet, d, event);
+                                    db.delivery(event, revision, 1, null);
                                 } catch (ResponseError e) {
                                     if (e.status == 400 || e.status == 413) {
-                                        db.rejected(event, e.getMessage());
+                                        db.delivery(event, revision, -1, e.getMessage());
                                         continue;
                                     }
-                                    db.result(event, e.getMessage());
+                                    db.delivery(event, revision, 0, e.getMessage());
                                     break;
                                 } catch (Exception e) {
-                                    db.result(
+                                    db.delivery(
                                             event,
+                                            revision,
+                                            0,
                                             e.getMessage() == null ? "接続エラー" : e.getMessage());
                                     break;
                                 }

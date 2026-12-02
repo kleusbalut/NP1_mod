@@ -25,6 +25,10 @@ type fieldSamples struct {
 }
 
 func (f *fieldEvidence) observe(value string, score float64, frame string, at time.Time) {
+	f.observeAbove(value, score, frame, at, .80)
+}
+
+func (f *fieldEvidence) observeAbove(value string, score float64, frame string, at time.Time, minimum float64) {
 	if frame == "" || frame == f.lastFrame || at.IsZero() || !f.last.IsZero() && !at.After(f.last) {
 		return
 	}
@@ -33,7 +37,7 @@ func (f *fieldEvidence) observe(value string, score float64, frame string, at ti
 	}
 	f.lastFrame, f.last = frame, at
 	addFieldVotes(&f.values, value, 1)
-	if math.IsNaN(score) || score < .80 || score > 1 || f.values[value] == 0 {
+	if math.IsNaN(score) || score < minimum || score > 1 || f.values[value] == 0 {
 		return
 	}
 	f.add(value, fieldSamples{count: 1, peak: score, first: at, last: at})
@@ -73,6 +77,36 @@ func (f *fieldEvidence) merge(other fieldEvidence) {
 			f.add(value, v)
 		}
 	}
+}
+
+// A vehicle can cross the normal width threshold between two clear exposures.
+// Only bridge the two width groups when every non-empty vote agrees and
+// the narrow group contains a particularly confident reading.
+func (f fieldEvidence) acrossWidths(wide, strongWide map[string]int) string {
+	if f.overlap || len(wide) != 1 || len(f.values) != 1 {
+		return ""
+	}
+	for value := range wide {
+		if strongWide[value] > 0 && f.strong[value].peak >= .85 {
+			return value
+		}
+	}
+	return ""
+}
+
+// A complete three-character class may repeat with one moderately confident
+// character. Require an unopposed sequence on five separate, verified exposures.
+func (f fieldEvidence) consistentClass(narrow, wide map[string]int) string {
+	if f.overlap || len(f.values) != 1 || len(narrow) != 1 || len(wide) > 1 {
+		return ""
+	}
+	for value, v := range f.strong {
+		if narrow[value] > 0 && (len(wide) == 0 || wide[value] > 0) && v.count >= 5 &&
+			v.peak >= .75 && v.last.Sub(v.first) >= 700*time.Millisecond {
+			return value
+		}
+	}
+	return ""
 }
 
 func (f fieldEvidence) consensus(wide map[string]int, minShare float64, classification bool) string {
@@ -123,10 +157,11 @@ func classLengthDisputed(value string, values, conflicts map[string]int) bool {
 	if len(value) == 0 || len(value) >= 3 || conflicts[value] < 2 {
 		return false
 	}
+	longerReads := 0
 	for longer, count := range values {
-		if count >= 2 && len(longer) > len(value) && strings.HasPrefix(longer, value) {
-			return true
+		if len(longer) > len(value) && strings.HasPrefix(longer, value) {
+			longerReads += count
 		}
 	}
-	return false
+	return longerReads >= 2
 }

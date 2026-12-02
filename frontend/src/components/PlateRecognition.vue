@@ -253,7 +253,7 @@ onUnmounted(()=>{sequence++;trailRequest?.abort();if(statusTimer)clearInterval(s
    <div class="panel plate-settings">
     <label class="plate-switch"><input v-model="draft.enabled" type="checkbox"><span><strong>ナンバーの記録を有効にする</strong><small>オフの間は、認識結果を記録しません。</small></span></label>
     <label class="plate-switch"><input v-model="draft.detectionLED" type="checkbox" :disabled="!draft.enabled"><span><strong>条件に関係なく、ナンバー検出時にLEDを光らせる</strong><small>新たに記録した車両ごとに白く光ります。条件ごとに設定した点灯が優先されます。</small></span></label>
-    <label class="plate-switch"><input v-model="draft.speakAllDetections" type="checkbox" :disabled="!draft.enabled"><span><strong>デバッグ：検出したナンバーをすべて読み上げる</strong><small>条件に一致しない車両も、新たに記録するたびに本体で読み上げます。事前に準備した地名・数字・ひらがなの音声だけを使い、ナンバーをAPIへ送りません。条件の読み上げが優先されます。</small></span></label>
+    <label class="plate-switch"><input v-model="draft.speakAllDetections" type="checkbox" :disabled="!draft.enabled"><span><strong>デバッグ：検出したナンバーをすべて読み上げる</strong><small>条件に一致しない車両も、新たに記録するたびに本体で読み上げます。事前に準備した地名・数字・かな・英字の音声だけを使い、ナンバーをAPIへ送りません。条件の読み上げが優先されます。</small></span></label>
     <div class="plate-grid">
      <label>記録の保存日数<input v-model.number="draft.retentionDays" type="number" min="1" max="3650" inputmode="numeric"></label>
      <label>画像の保存容量（MB）<input v-model.number="draft.imageQuotaMB" type="number" min="16" max="1024" inputmode="numeric"></label>
@@ -282,7 +282,7 @@ onUnmounted(()=>{sequence++;trailRequest?.abort();if(statusTimer)clearInterval(s
      <div class="plate-rule-fields">
       <label>地名<input v-model="rule.region" maxlength="8" placeholder="品川"></label>
       <label>分類番号<input v-model="rule.class" maxlength="3" placeholder="300" autocapitalize="characters"></label>
-      <label>ひらがな<input v-model="rule.kana" maxlength="1" placeholder="あ"></label>
+      <label>ひらがな・英字<input v-model="rule.kana" maxlength="1" placeholder="あ / Y"></label>
       <label>番号<input v-model="rule.number" maxlength="4" placeholder="1234" inputmode="numeric"></label>
      </div>
      <div class="plate-rule-actions"><label class="plate-check"><input v-model="rule.saveImage" type="checkbox">画像を保存する</label><label class="plate-check"><input v-model="rule.speak" type="checkbox">本体で発話する</label></div>
