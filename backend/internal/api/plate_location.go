@@ -221,7 +221,7 @@ func (p *plateService) backfillLocations(ctx context.Context, now time.Time) int
 	listed := map[string]bool{}
 	due := []plate.Record{}
 	for _, r := range records {
-		if r.Location != nil {
+		if r.Source == "android" || r.Location != nil {
 			continue
 		}
 		listed[r.ID] = true

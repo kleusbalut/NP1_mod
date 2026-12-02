@@ -1,0 +1,41 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+    namespace 'jp.np1.platerecorder'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'jp.np1.platerecorder'
+        minSdk 26
+        targetSdk 35
+        versionCode 3
+        versionName '0.8.0'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    androidResources { noCompress += 'tflite' }
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/plateAssets')
+}
+tasks.register('stagePlateAssets', Sync) {
+    from('../models/plate') {
+        include 'detector.tflite', 'ocr.tflite', 'plate-model.json', '*LICENSE*', '*LICENSING*', 'SOURCE.txt', 'notices/**'
+    }
+    into layout.buildDirectory.dir('generated/plateAssets')
+}
+// Use the same night basemap in the Android and web renderers.
+android.sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/mapAssets')
+tasks.register('stageMapStyle', Exec) {
+    def output = layout.buildDirectory.file('generated/mapAssets/map/night.json').get().asFile
+    inputs.files('../frontend/src/services/vector-style.ts', 'tools/stage-map.mjs')
+    outputs.file(output)
+    commandLine 'node', file('tools/stage-map.mjs'), output
+}
+tasks.named('preBuild').configure { dependsOn 'stagePlateAssets', 'stageMapStyle' }
+dependencies {
+    implementation 'androidx.exifinterface:exifinterface:1.4.2'
+    implementation 'org.tensorflow:tensorflow-lite:2.17.0'
+    implementation 'org.maplibre.gl:android-sdk:12.3.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+}

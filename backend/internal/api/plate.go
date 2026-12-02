@@ -470,6 +470,7 @@ func (p *plateService) collect(ctx context.Context) {
 }
 
 func (s *Server) registerPlate() {
+	s.registerMobilePlate()
 	p := s.plates
 	s.mux.HandleFunc("GET /api/v1/plate/status", func(w http.ResponseWriter, r *http.Request) {
 		settings := p.currentSettings()

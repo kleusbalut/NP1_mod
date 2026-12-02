@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
+    <uses-feature android:name="android.hardware.camera" android:required="true"/>
+    <application android:label="プレートレコーダー" android:icon="@drawable/ic_plate" android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="true">
+        <activity android:name=".CaptureActivity" android:screenOrientation="sensorLandscape" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity>
+        <activity android:name=".HistoryActivity" android:screenOrientation="sensorLandscape"/>
+        <activity android:name=".SettingsActivity"/>
+        <activity android:name=".PhotoImportActivity" android:exported="false"/>
+        <service android:name=".UploadJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
+    </application>
+</manifest>
