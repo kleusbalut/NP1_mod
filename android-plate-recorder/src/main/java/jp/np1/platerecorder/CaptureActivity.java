@@ -284,11 +284,15 @@ public class CaptureActivity extends Screen
             }
             camera = Camera.open(index);
             Camera.Parameters p = camera.getParameters();
+            List<Camera.Size> sizes = p.getSupportedPreviewSizes();
+            Comparator<Camera.Size> distance =
+                    Comparator.comparingInt(
+                            s -> Math.abs(s.width - 1920) + 2 * Math.abs(s.height - 1080));
             Camera.Size size =
-                    Collections.min(
-                            p.getSupportedPreviewSizes(),
-                            Comparator.comparingDouble(
-                                    s -> Math.abs(s.width - 1280) + Math.abs(s.height - 720) * 2));
+                    sizes.stream()
+                            .filter(s -> s.width <= 1920 && s.height <= 1080)
+                            .min(distance)
+                            .orElseGet(() -> Collections.min(sizes, distance));
             p.setPreviewSize(size.width, size.height);
             if (p.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO))
                 p.setFocusMode(Camera.Parameters.FOCUS_MODE_CONTINUOUS_VIDEO);
@@ -375,9 +379,10 @@ public class CaptureActivity extends Screen
                         for (Tracker.Track t : tracks) {
                             // A frame already captured belongs to its original viewport and
                             // receiver.
+                            if (t.photo == t.hit && t.jpeg == null && !t.number.isEmpty())
+                                t.jpeg = RecorderStore.encode(frame);
                             if (t.ready() && gen == generation) {
                                 db.save(target, t, frame, at, location);
-                                t.saved = true;
                                 added = true;
                                 if (!target.isEmpty()) UploadJob.schedule(this);
                             }

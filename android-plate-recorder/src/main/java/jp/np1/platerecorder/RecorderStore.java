@@ -150,32 +150,58 @@ final class RecorderStore extends SQLiteOpenHelper {
                         new String[] {Long.toString(start), Long.toString(end)});
     }
 
-    static String same(String a, String b) {
-        return a.equals(b) ? a : "";
-    }
-
     void save(String target, Tracker.Track track, Bitmap frame, long at, Location loc)
             throws Exception {
-        PlateEngine.Hit h = track.hit, p = track.previous;
+        if (track.jpeg == null) track.jpeg = encode(frame);
         JSONObject reading =
                 new JSONObject()
-                        .put("region", same(h.region, p.region))
-                        .put("class", same(h.classification, p.classification))
-                        .put("kana", same(h.kana, p.kana))
-                        .put("number", h.number)
-                        .put("confidence", Math.min(h.confidence, p.confidence));
-        insert(
-                target,
-                UUID.randomUUID().toString().replace("-", ""),
-                h.box,
-                reading,
-                encode(frame),
-                at,
-                at - (track.seen - track.agreementStart),
-                track.agreement,
-                loc,
-                false,
-                false);
+                        .put("region", track.regionValue())
+                        .put("class", track.classificationValue())
+                        .put("kana", track.kanaValue())
+                        .put("number", track.number)
+                        .put("confidence", track.confidence);
+        if (!track.saved) {
+            track.firstAt = at - (track.seen - track.agreementStart);
+            insert(
+                    target,
+                    track.event,
+                    track.photo.box,
+                    reading,
+                    track.jpeg,
+                    at,
+                    track.firstAt,
+                    track.agreement,
+                    loc,
+                    false,
+                    false);
+        } else {
+            SQLiteDatabase db = getWritableDatabase();
+            db.beginTransaction();
+            try (Cursor c =
+                    db.rawQuery(
+                            "SELECT payload FROM observation WHERE event=?",
+                            new String[] {track.event})) {
+                if (!c.moveToFirst()) throw new IOException("追跡記録がありません");
+                JSONObject data = new JSONObject(c.getString(0));
+                data.put("reading", reading)
+                        .put("box", coordinates(track.photo.box))
+                        .put("sightings", Math.min(10000, track.agreement))
+                        .put("revision", track.agreement)
+                        .put("lastSeen", Instant.ofEpochMilli(at).toString());
+                ContentValues v = new ContentValues();
+                v.put("at", at);
+                v.put("payload", data.toString());
+                v.put("jpeg", track.jpeg);
+                v.put("sent", 0);
+                v.putNull("error");
+                db.update("observation", v, "event=?", new String[] {track.event});
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+        }
+        track.saved = true;
+        track.markPersisted();
     }
 
     int savePhoto(
@@ -220,11 +246,19 @@ final class RecorderStore extends SQLiteOpenHelper {
         return hits.size();
     }
 
-    private static byte[] encode(Bitmap frame) throws IOException {
+    static byte[] encode(Bitmap frame) throws IOException {
         ByteArrayOutputStream photo = new ByteArrayOutputStream();
         if (!frame.compress(Bitmap.CompressFormat.JPEG, 82, photo))
             throw new IOException("画像を保存できません");
         return photo.toByteArray();
+    }
+
+    private static JSONArray coordinates(RectF box) throws JSONException {
+        int x = Math.min(1919, Math.round(box.left * 1920)),
+                y = Math.min(1079, Math.round(box.top * 1080));
+        int w = Math.max(1, Math.round(box.right * 1920) - x),
+                height = Math.max(1, Math.round(box.bottom * 1080) - y);
+        return new JSONArray(new int[] {x, y, w, height});
     }
 
     private void insert(
@@ -240,16 +274,12 @@ final class RecorderStore extends SQLiteOpenHelper {
             boolean photoImport,
             boolean importTime)
             throws Exception {
-        int x = Math.min(1919, Math.round(box.left * 1920)),
-                y = Math.min(1079, Math.round(box.top * 1080));
-        int w = Math.max(1, Math.round(box.right * 1920) - x),
-                height = Math.max(1, Math.round(box.bottom * 1080) - y);
         JSONObject data =
                 new JSONObject()
                         .put("at", Instant.ofEpochMilli(at).toString())
                         .put("event", event)
                         .put("reading", reading)
-                        .put("box", new JSONArray(new int[] {x, y, w, height}))
+                        .put("box", coordinates(box))
                         .put("sightings", sightings);
         if (photoImport) data.put("importedPhoto", true);
         if (importTime) data.put("importTime", true);
@@ -317,17 +347,27 @@ final class RecorderStore extends SQLiteOpenHelper {
     }
 
     void result(String event, String error) {
-        ContentValues v = new ContentValues();
-        v.put("sent", error == null ? 1 : 0);
-        v.put("error", error);
-        getWritableDatabase().update("observation", v, "event=?", new String[] {event});
+        delivery(event, 0, error == null ? 1 : 0, error);
     }
 
-    void rejected(String event, String error) {
-        ContentValues v = new ContentValues();
-        v.put("sent", -1);
-        v.put("error", error);
-        getWritableDatabase().update("observation", v, "event=?", new String[] {event});
+    void delivery(String event, int revision, int sent, String error) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try (Cursor c =
+                db.rawQuery(
+                        "SELECT payload FROM observation WHERE event=?", new String[] {event})) {
+            if (c.moveToFirst() && new JSONObject(c.getString(0)).optInt("revision") == revision) {
+                ContentValues values = new ContentValues();
+                values.put("sent", sent);
+                values.put("error", error);
+                db.update("observation", values, "event=?", new String[] {event});
+            }
+            db.setTransactionSuccessful();
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            db.endTransaction();
+        }
     }
 
     int assign(String target) {

@@ -1,15 +1,15 @@
 {
-  "version": "numbershare-reader-v8-numeric-ensemble",
+  "version": "numbershare-reader-v9-optional-field-refinement",
   "files": {
     "detector.tflite": "1bb19cc7a0a5d965e165f31343aac89ab66c71066ff4e115894ccd709ec68c69",
     "ocr.tflite": "7addf80708a946b80b303028361f50cc850057490974e37f5e4d94cb8468dbd4",
-    "ocr-kana.tflite": "4c8b2860acb660f13f65739cda1178b5a96c4c20d618b67bf6564bd4ab506101",
-    "ocr-classification.tflite": "65bae4df053331d88235bdd50aaec2bd929ab2e5adb21f6179efba90753e3732",
+    "ocr-kana.tflite": "6d8a4fc8450451e2f9fa45865a6e61d2d2186df90db2564dfd52a1e4e692565f",
+    "ocr-classification.tflite": "3d9291f9383c711c105617f0ca4462b442a247c1b9232fd3fd92a4c8a8650acf",
     "ppocrv6_rec.onnx": "9c09abf0957f7968c7586464b7397b84ad2387a0497a351af40e9acc71b673ba",
     "ppocrv6_rec_np1_int8.onnx": "a5e36a46c48ce2d6edf3995e8118d689b35eacb71afaf4754ea491c19af9eceb",
     "ppocrv6_rec_np1_w8.mnn": "78456d902baf46e0358c51b515e420544af3a95aa8ef0b8a5a1909a60757b5db",
     "ppocr-dictionary.json": "b50d01361bea9087ccb896a6381c1a8334e2af14ae0f1036571bd06cdc3832bf",
-    "plate-model.json": "c36dfb31575329244f0dbe04d4500e7824863356e382bfb66cda054ab0188b37",
+    "plate-model.json": "994b7552cd927be5a69863908e84997843fe17053cc1f44bfbe976ef4b18f050",
     "ppocrv5_r2-dictionary.json": "44a29474b35f02772248f5395a8402d542f206bf30918e96070a663a58edc970",
     "ppocrv6s_r4_rec.onnx": "88479856b8ceb71f60c5e24470337c38773798736281c8af26c83428b9a5d4c0",
     "ppocrv6s_r4_w128.tflite": "a72134b0b2fd7fe70a6195c258c2f452243fffa2d8044ac4476f33866bec5630",
@@ -25,8 +25,17 @@
   "kana_model": "PP-OCRv6 + conservative trained-head/base-head agreement fallback",
   "numeric_baseline": "Grayscale reader + localized numeric verifier; the legacy reader runs only for unresolved narrow four-digit crops and may confirm only a calibrated multi-reader consensus.",
   "field_training_completed_steps": {
-    "kana": 20000,
-    "classification": 10000
+    "kana": 20200,
+    "classification": 10300
+  },
+  "field_refinement_081": {
+    "classification_real_samples": 232,
+    "kana_real_samples": 44,
+    "classification_tflite_parity_samples": 120,
+    "kana_tflite_parity_samples": 120,
+    "tflite_plate_agreement": 1.0,
+    "fixed_p_validation": "region 7/12, classification 10/16, kana/designator 9/12, complete 4/9",
+    "independent_h_regression": "82 encounters, 9 saves, no save or representative-frame difference from the preceding candidate"
   },
   "unique_base_public_photos": 1273,
   "extra_verified_training_video_frames": 2,

@@ -1,7 +1,9 @@
 package plate
 
 import (
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,12 +127,13 @@ func (s *Store) storeTrack(d Detection, settings Settings, reading Reading, qual
 			return Outcome{Skipped: "provisional"}, closeErr
 		}
 		r = &Record{ID: span.ID, FirstSeen: d.At, Matches: []Match{}}
-	} else if span.Frames <= r.Sightings || span.LastSeen.Before(r.LastSeen) {
+	} else if span.Frames < r.Sightings || (span.Frames == r.Sightings && span.EvidenceReads <= r.EvidenceReads) || span.LastSeen.Before(r.LastSeen) {
 		return Outcome{Record: s.encounterRecord(*r), Skipped: "stale-track"}, closeErr
 	}
 	// Work on a copy so a failed append is safe to retry with the same snapshot.
 	next := *r
 	next.Matches = append(make([]Match, 0, len(r.Matches)), r.Matches...)
+	next.EvidenceReads = span.EvidenceReads
 	next.LastSeen, next.Sightings = span.LastSeen, span.Frames
 	if next.Location == nil {
 		next.Location = d.Location
@@ -148,8 +151,12 @@ func (s *Store) storeTrack(d Detection, settings Settings, reading Reading, qual
 				reading.Kana = next.Reading.Kana
 			}
 		}
-		if s.externalImages != "" && reading.Number != next.Reading.Number {
+		if reading.Number != next.Reading.Number {
+			next.ImageQuality = 0
 			next.ImageID = ""
+		}
+		if reading.Number == next.Reading.Number {
+			reading.Confidence = max(reading.Confidence, next.Reading.Confidence)
 		}
 		next.Reading, next.Display = reading, reading.Display()
 		if next.ImageID == "" {
@@ -159,12 +166,29 @@ func (s *Store) storeTrack(d Detection, settings Settings, reading Reading, qual
 		aggregate := s.encounterRecord(next)
 		added = aggregate.addRuleMatches(settings)
 		next.Matches = append(next.Matches, added...)
-		saveImage := s.externalImages != ""
-		for _, m := range added {
+		saveImage := s.externalImages != "" || next.ImageID != ""
+		for _, m := range next.Matches {
 			saveImage = saveImage || m.SaveImage
 		}
-		if saveImage && next.ImageID == "" && aggregate.ImageID == "" {
-			next.ImageID, next.ImageNote = s.saveImage(next.ID, d.Frame, frameImage)
+		quality := d.ImageQuality
+		if quality == 0 {
+			quality = imageQuality(d.Reading)
+		}
+		if saveImage && (aggregate.ImageID == "" || quality > aggregate.ImageQuality) {
+			id := next.ID
+			if r.ImageID != "" {
+				digest := sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%d/%s", next.ID, span.Frames, span.EvidenceReads, d.Frame)))
+				id = fmt.Sprintf("img-%x", digest[:16])
+			}
+			if image, note := s.saveImage(id, d.Frame, frameImage); image != "" {
+				next.ImageID, next.ImageNote, next.ImageQuality = image, "", quality
+				next.Box = d.ImageBox
+				if next.Box == ([4]int{}) {
+					next.Box = d.Box
+				}
+			} else if next.ImageID == "" {
+				next.ImageNote = note
+			}
 		}
 	}
 	if err := s.appendRecord(next); err != nil {
@@ -172,4 +196,15 @@ func (s *Store) storeTrack(d Detection, settings Settings, reading Reading, qual
 	}
 	s.open[next.ID] = &next
 	return Outcome{Record: s.encounterRecord(next), New: (isNew || r.EncounterID != "") && next.EncounterID == "", NewMatches: added}, closeErr
+}
+
+// imageQuality ranks actual image reads by detail and displayed confidence.
+func imageQuality(r Reading) int {
+	score := 1 + int(r.Confidence*100+.5)
+	for _, field := range [...]string{r.Region, r.Class, r.Kana} {
+		if field != "" {
+			score += 101
+		}
+	}
+	return score
 }

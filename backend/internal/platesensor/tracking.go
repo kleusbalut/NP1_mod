@@ -3,6 +3,7 @@ package platesensor
 import (
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/np1-control-center/ncc/internal/plate"
@@ -60,6 +61,7 @@ type serialEvidence struct {
 	weight                 float64
 	support                int
 	best                   observation
+	photo                  observation
 	wideVerification       float64
 	jointConfidence        float64
 	primaryProof           bool
@@ -85,8 +87,13 @@ type serialEvidence struct {
 	wellShapedFrames       [2]string
 	wellShapedCrop         observation
 	fields                 [3]map[string]int
+	provenFields           [3]map[string]int
+	strongTextFields       [3]map[string]float64
 	corroboratedFields     [3]fieldEvidence
 	glareRegion            *glareRegionEvidence
+	steadyClass            fieldEvidence
+	strongWideClass        map[string]int
+	textDesignators        map[string]int
 	shortClassConflicts    map[string]int
 }
 
@@ -98,6 +105,7 @@ type plateTrack struct {
 	frames, misses        int
 	sent                  int
 	sentAt                time.Time
+	sentReads             int
 	reads                 int
 	votes                 map[string]serialEvidence
 	ocr                   []observation
@@ -316,7 +324,7 @@ func (t *plateTrack) vote(r plate.Reading, p EnginePlate, frame string, factor, 
 		factor *= max(.27, verification/.70)
 	}
 	vote := serialEvidence{weight: factor * weight * r.Confidence * r.Confidence, support: 1,
-		best: sample, jointConfidence: joint, primaryProof: p.Reading.Number == r.Number && p.Reading.Confidence >= .60}
+		best: sample, photo: sample, jointConfidence: joint, primaryProof: p.Reading.Number == r.Number && p.Reading.Confidence >= .60}
 	if len(r.Number) == 4 {
 		vote.digitDetailMeasured = p.DigitEdges != nil
 		vote.digitDetailAdequate = p.Box[2] > 55 ||
@@ -425,14 +433,37 @@ func (t *plateTrack) vote(r plate.Reading, p EnginePlate, frame string, factor, 
 			fields[i] = fieldObservation{value: value, weight: weight}
 			if voted && p.Box[2] >= minWidth {
 				addFieldVotes(&tally.fields[i], value, 1)
+				if i == 1 && p.FieldScores != nil && (*p.FieldScores)[1] >= .85 && r.Number == p.Reading.Number {
+					addFieldVotes(&tally.strongWideClass, value, 1)
+				}
+				if i == 2 && p.TextDesignator && r.Number == p.Reading.Number {
+					addFieldVotes(&tally.textDesignators, value, 1)
+				}
 				if i == 1 && p.ClassPrefixConflict && r.Number == p.Reading.Number {
 					addFieldVotes(&tally.shortClassConflicts, value, 1)
 				}
+			}
+			if voted && p.FieldScores != nil && p.FieldProofs != nil && (*p.FieldProofs)[i] &&
+				p.Box[2] >= 55 && p.Score >= .35 && (*p.FieldScores)[i] >= .75 &&
+				r.Number == p.Reading.Number && p.Reading.Confidence >= .70 {
+				addFieldVotes(&tally.provenFields[i], value, 1)
+			}
+			if voted && p.FieldScores != nil && p.Box[2] >= 55 && p.Score >= .35 &&
+				r.Number == p.Reading.Number && p.Reading.Confidence >= .70 &&
+				(p.SequenceNumber == r.Number || p.Verifier != nil && p.Verifier.Number == r.Number) {
+				if tally.strongTextFields[i] == nil {
+					tally.strongTextFields[i] = make(map[string]float64)
+				}
+				tally.strongTextFields[i][value] = max(tally.strongTextFields[i][value], (*p.FieldScores)[i])
 			}
 			if voted && p.FieldScores != nil && !t.fieldPolicy.explicitWidth && minWidth == plate.FieldMinWidth &&
 				p.Box[2] >= 55 && p.Box[2] < minWidth && frame != "" && p.Reading.Number == r.Number &&
 				p.Reading.Confidence >= .70 && p.Score >= .40 {
 				tally.corroboratedFields[i].observe(value, (*p.FieldScores)[i], frame, t.last)
+				if i == 1 && len(value) == 3 && p.Box[2] >= 60 && p.Score >= .6 && p.Verifier != nil &&
+					p.Verifier.Number == r.Number && p.Verifier.Confidence >= .80 {
+					tally.steadyClass.observeAbove(value, (*p.FieldScores)[i], frame, t.last, .60)
+				}
 			}
 		}
 	}
@@ -505,6 +536,13 @@ func (t *plateTrack) addEvidence(number string, incoming serialEvidence) {
 			vote.wellShapedCrop = incoming.wellShapedCrop
 		}
 	}
+	vote.steadyClass.merge(incoming.steadyClass)
+	for value, count := range incoming.strongWideClass {
+		addFieldVotes(&vote.strongWideClass, value, count)
+	}
+	for value, count := range incoming.textDesignators {
+		addFieldVotes(&vote.textDesignators, value, count)
+	}
 	for value, count := range incoming.shortClassConflicts {
 		addFieldVotes(&vote.shortClassConflicts, value, count)
 	}
@@ -516,9 +554,21 @@ func (t *plateTrack) addEvidence(number string, incoming serialEvidence) {
 	}
 	for i, counts := range incoming.fields {
 		vote.corroboratedFields[i].merge(incoming.corroboratedFields[i])
+		for value, count := range incoming.provenFields[i] {
+			addFieldVotes(&vote.provenFields[i], value, count)
+		}
+		if vote.strongTextFields[i] == nil && len(incoming.strongTextFields[i]) != 0 {
+			vote.strongTextFields[i] = make(map[string]float64)
+		}
+		for value, peak := range incoming.strongTextFields[i] {
+			vote.strongTextFields[i][value] = max(vote.strongTextFields[i][value], peak)
+		}
 		for value, count := range counts {
 			addFieldVotes(&vote.fields[i], value, count)
 		}
+	}
+	if frameQuality(incoming.photo, incoming.photo.reading) > frameQuality(vote.photo, vote.photo.reading) {
+		vote.photo = incoming.photo
 	}
 	if incoming.best.weight >= vote.best.weight {
 		vote.best = incoming.best
@@ -632,8 +682,15 @@ func (t *plateTrack) updateConsensus() {
 	}
 }
 
+func frameQuality(frame observation, reading plate.Reading) int {
+	if frame.frame == "" || frame.reading.Number != reading.Number {
+		return 0
+	}
+	return 1 + int(frame.reading.Confidence*100+.5) + 101*matchingFields(frame.reading, reading)
+}
+
 func (t *plateTrack) detection(final bool) (plate.Detection, bool) {
-	if t.sent == t.frames || (t.support == 0 && !final) {
+	if (t.sent == t.frames && t.sentReads == t.reads) || (t.support == 0 && !final) {
 		return plate.Detection{}, false
 	}
 	support, ambiguous, conflict := t.support, t.ambiguous, t.conflict
@@ -769,6 +826,24 @@ func (t *plateTrack) detection(final bool) (plate.Detection, bool) {
 		if *dst == "" {
 			*dst = vote.corroboratedFields[i].consensus(fields[i], minShare, i == 1)
 		}
+		if *dst == "" && support >= 2 && verified {
+			*dst = provenField(vote.provenFields[i], fields[i], vote.corroboratedFields[i].values)
+		}
+		if *dst == "" && support >= 2 && verified {
+			minimum := [...]float64{.90, .80, .90}[i]
+			*dst = strongTextField(vote.strongTextFields[i], fields[i], vote.corroboratedFields[i].values, minimum)
+		}
+		if i == 1 && *dst == "" && support >= 2 && verified {
+			*dst = vote.corroboratedFields[1].acrossWidths(fields[1], vote.strongWideClass)
+			if *dst == "" {
+				*dst = vote.steadyClass.consistentClass(vote.corroboratedFields[1].values, fields[1])
+			}
+		}
+	}
+	// The whole-plate kana head cannot emit letters. Give an independently
+	// repeated letter from the open text vocabulary precedence over those votes.
+	if mark := plate.FieldConsensus(vote.textDesignators, 1); len(mark) == 1 && strings.Contains("ABEKMTYH", mark) {
+		reading.Kana = mark
 	}
 	if reading.Region == "" && vote.glareRegion != nil && len(vote.corroboratedFields[0].values) == 0 {
 		reading.Region = vote.glareRegion.consensus(fields[0])
@@ -776,11 +851,23 @@ func (t *plateTrack) detection(final bool) (plate.Detection, bool) {
 	if classLengthDisputed(reading.Class, fields[1], vote.shortClassConflicts) {
 		reading.Class = ""
 	}
-	d := plate.Detection{At: t.first, Reading: reading, Box: best.box, Frame: best.frame,
-		Track: &plate.TrackSpan{ID: t.id, LastSeen: t.last, Frames: t.frames, Support: min(support, trackOCRWindow),
+	photo := vote.photo
+	// Compare actual frame reads, before the tracking consensus fills missing fields.
+	original := vote.best
+	if best.frame != original.frame {
+		original = best
+	}
+	if best.frame != vote.best.frame || photo.frame == "" || frameQuality(original, reading) >= frameQuality(photo, reading) {
+		photo = original
+	}
+	if photo.frame == "" {
+		photo = best
+	}
+	d := plate.Detection{At: t.first, Reading: reading, Box: best.box, Frame: photo.frame, ImageBox: photo.box, ImageQuality: frameQuality(photo, reading),
+		Track: &plate.TrackSpan{ID: t.id, EvidenceReads: t.reads, LastSeen: t.last, Frames: t.frames, Support: min(support, trackOCRWindow),
 			Conflict: conflict, Ambiguous: ambiguous || !verified, InstantVerified: instantVerified,
 			Update: t.sent != 0, FieldsChecked: true}}
-	t.sent, t.sentAt = t.frames, t.last
+	t.sent, t.sentAt, t.sentReads = t.frames, t.last, t.reads
 	t.openingFrames = nil
 	return d, true
 }

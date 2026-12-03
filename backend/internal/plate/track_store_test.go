@@ -185,3 +185,33 @@ func TestIndependentlyVerifiedNarrowSingleReadCanBeStored(t *testing.T) {
 		t.Fatalf("verified narrow read = %+v, err = %v", outcome, err)
 	}
 }
+
+func TestDelayedFieldUpdateReplacesImageAndPreservesJournalOnRetry(t *testing.T) {
+	dir, images := t.TempDir(), t.TempDir()
+	s := NewStoreWithExternalImages(dir, images)
+	start := time.Now()
+	d := Detection{At: start, Box: [4]int{100, 100, 90, 45}, Frame: "1", Reading: Reading{Number: "1234", Confidence: .91},
+		Track: &TrackSpan{ID: "pt-late-ocr", LastSeen: start, Support: 2, Frames: 3, EvidenceReads: 2, FieldsChecked: true}}
+	frame := func(id string) ([]byte, error) { return []byte{0xff, 0xd8, id[0], 0xd9}, nil }
+	first, err := s.Ingest(d, DefaultSettings(), frame)
+	if err != nil || first.Record.ImageID == "" {
+		t.Fatal(first, err)
+	}
+	d.Reading.Region, d.Reading.Kana = "横浜", "Y"
+	d.Frame = "3"
+	d.ImageBox = [4]int{125, 100, 115, 58}
+	d.Track.EvidenceReads++
+	updated, err := s.Ingest(d, DefaultSettings(), frame)
+	if err != nil || updated.New || updated.Record.ID != first.Record.ID || updated.Record.Box != d.ImageBox ||
+		updated.Record.ImageID == first.Record.ImageID || updated.Record.Reading.Kana != "Y" {
+		t.Fatal(updated, err)
+	}
+	bytes, err := os.ReadFile(filepath.Join(images, updated.Record.ImageID+".jpg"))
+	if err != nil || bytes[2] != '3' {
+		t.Fatal("mismatched replacement image", err)
+	}
+	dup, err := NewStoreWithExternalImages(dir, images).Ingest(d, DefaultSettings(), nil)
+	if err != nil || dup.Skipped != "stale-track" || dup.Record.ImageID != updated.Record.ImageID {
+		t.Fatal(dup, err)
+	}
+}

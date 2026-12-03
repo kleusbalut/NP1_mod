@@ -48,9 +48,9 @@ func TestVocabularyCoversEveryEngineOutput(t *testing.T) {
 	for _, v := range Vocabulary() {
 		vocab[v] = true
 	}
-	// 138 areas + 10 digits + 10 class letters + 46 hiragana, minus the
+	// 138 areas + 10 digits + 13 letters + 46 hiragana, minus the
 	// digit に that is also a kana.
-	if len(Vocabulary()) != len(vocab) || len(vocab) != len(Regions)+10+10+46-1 {
+	if len(Vocabulary()) != len(vocab) || len(vocab) != len(Regions)+10+13+46-1 {
 		t.Fatalf("vocabulary size %d", len(vocab))
 	}
 	for _, want := range []string{"相模", "宇都宮", "京都", "まる", "いち", "に", "きゅう", "あ", "お", "ん", "を"} {

@@ -87,7 +87,7 @@ func TestValidateSettings(t *testing.T) {
 		{ID: "r1", Name: "x", Number: "12345"},
 		{ID: "r1", Name: "x", Class: "3000"},
 		{ID: "r1", Name: "x", Kana: "あい"},
-		{ID: "r1", Name: "x", Kana: "A"},
+		{ID: "r1", Name: "x", Kana: "Z"},
 		{ID: "r1", Name: "", Number: "1"},
 		{ID: "r1", Name: "x\ty", Number: "1"},
 	}

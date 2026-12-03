@@ -37,22 +37,25 @@ const (
 )
 
 type Record struct {
-	Source      string    `json:"source,omitempty"`
-	ImageWidth  int       `json:"imageWidth,omitempty"`
-	ImageHeight int       `json:"imageHeight,omitempty"`
-	ID          string    `json:"id"`
-	EncounterID string    `json:"encounterId,omitempty"` // root track assigned when recording a returned vehicle
-	FirstSeen   time.Time `json:"firstSeen"`
-	LastSeen    time.Time `json:"lastSeen"`
-	Sightings   int       `json:"sightings"`
-	Reading     Reading   `json:"reading"`
-	Display     string    `json:"display"`
-	Location    *Location `json:"location,omitempty"`
-	Box         [4]int    `json:"box"`
-	Matches     []Match   `json:"matches"`
-	ImageID     string    `json:"imageId,omitempty"`
-	ImageNote   string    `json:"imageNote,omitempty"`
-	Speech      string    `json:"speech,omitempty"`
+	Source         string    `json:"source,omitempty"`
+	ImageWidth     int       `json:"imageWidth,omitempty"`
+	ImageHeight    int       `json:"imageHeight,omitempty"`
+	ID             string    `json:"id"`
+	EncounterID    string    `json:"encounterId,omitempty"` // root track assigned when recording a returned vehicle
+	FirstSeen      time.Time `json:"firstSeen"`
+	LastSeen       time.Time `json:"lastSeen"`
+	Sightings      int       `json:"sightings"`
+	Reading        Reading   `json:"reading"`
+	Display        string    `json:"display"`
+	Location       *Location `json:"location,omitempty"`
+	Box            [4]int    `json:"box"`
+	Matches        []Match   `json:"matches"`
+	ImageID        string    `json:"imageId,omitempty"`
+	ImageQuality   int       `json:"imageQuality,omitempty"`
+	EvidenceReads  int       `json:"evidenceReads,omitempty"`
+	MobileRevision int       `json:"mobileRevision,omitempty"`
+	ImageNote      string    `json:"imageNote,omitempty"`
+	Speech         string    `json:"speech,omitempty"`
 	// votes records distinct frames per field value while the record is open.
 	votes map[string]map[string]string
 }

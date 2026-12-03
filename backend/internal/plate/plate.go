@@ -21,7 +21,7 @@ import (
 type Reading struct {
 	Region     string  `json:"region"`     // 地名 (e.g. 品川)
 	Class      string  `json:"class"`      // 分類番号, 1–3 of [0-9A-Z]
-	Kana       string  `json:"kana"`       // ひらがな, one rune
+	Kana       string  `json:"kana"`       // kana or Latin designator, one rune
 	Number     string  `json:"number"`     // 一連指定番号, 1–4 digits without dots or hyphen
 	Confidence float64 `json:"confidence"` // 0–1, engine supplied
 }
@@ -42,6 +42,7 @@ type Location struct {
 // that support the selected serial number.
 type TrackSpan struct {
 	ID              string    `json:"id"`
+	EvidenceReads   int       `json:"evidenceReads,omitempty"`
 	LastSeen        time.Time `json:"lastSeen"`
 	Frames          int       `json:"frames"`
 	Support         int       `json:"support"`
@@ -55,13 +56,15 @@ type TrackSpan struct {
 // Detection is one legacy frame or a snapshot of a tracked plate. At is
 // the first detection time for a track. Box and Frame identify its best crop.
 type Detection struct {
-	Seq      uint64     `json:"seq"`
-	At       time.Time  `json:"at"`
-	Reading  Reading    `json:"reading"`
-	Box      [4]int     `json:"box"` // x, y, w, h in the 1920x1080 source frame
-	Frame    string     `json:"frame,omitempty"`
-	Location *Location  `json:"location,omitempty"`
-	Track    *TrackSpan `json:"track,omitempty"`
+	Seq          uint64     `json:"seq"`
+	At           time.Time  `json:"at"`
+	Reading      Reading    `json:"reading"`
+	Box          [4]int     `json:"box"` // x, y, w, h in the 1920x1080 source frame
+	Frame        string     `json:"frame,omitempty"`
+	ImageBox     [4]int     `json:"imageBox,omitempty"`
+	ImageQuality int        `json:"imageQuality,omitempty"`
+	Location     *Location  `json:"location,omitempty"`
+	Track        *TrackSpan `json:"track,omitempty"`
 }
 
 // Rule is an owner-defined condition. Empty fields match anything, but at
@@ -188,7 +191,7 @@ func katakanaToHiragana(s string) string {
 func Normalize(r Reading) Reading {
 	r.Region = strings.TrimSpace(halfWidth(r.Region))
 	r.Class = strings.ToUpper(halfWidth(r.Class))
-	r.Kana = katakanaToHiragana(halfWidth(r.Kana))
+	r.Kana = strings.ToUpper(katakanaToHiragana(halfWidth(r.Kana)))
 	r.Number = strings.TrimLeft(halfWidth(r.Number), "0")
 	if r.Confidence < 0 {
 		r.Confidence = 0
@@ -322,7 +325,7 @@ func ValidateSettings(s Settings) (Settings, error) {
 			return s, fmt.Errorf("%sの名前は1〜%d文字で指定してください", label, maxNameRunes)
 		}
 		if rule.Region == "" && rule.Class == "" && rule.Kana == "" && rule.Number == "" {
-			return s, fmt.Errorf("「%s」は地名・分類番号・ひらがな・番号のいずれかを指定してください", rule.Name)
+			return s, fmt.Errorf("「%s」は地名・分類番号・かな／英字・番号のいずれかを指定してください", rule.Name)
 		}
 		if rule.Region != "" && (utf8.RuneCountInString(rule.Region) > maxRegionRunes || !printable(rule.Region)) {
 			return s, fmt.Errorf("「%s」の地名は%d文字以内で指定してください", rule.Name, maxRegionRunes)
@@ -332,8 +335,8 @@ func ValidateSettings(s Settings) (Settings, error) {
 		}
 		if rule.Kana != "" {
 			r, size := utf8.DecodeRuneInString(rule.Kana)
-			if size != len(rule.Kana) || !unicode.Is(unicode.Hiragana, r) {
-				return s, fmt.Errorf("「%s」のひらがなは1文字で指定してください", rule.Name)
+			if size != len(rule.Kana) || (!unicode.Is(unicode.Hiragana, r) && !strings.ContainsRune("ABEKMTYH", r)) {
+				return s, fmt.Errorf("「%s」のかな・英字は対応する1文字で指定してください", rule.Name)
 			}
 		}
 		if rule.Number != "" && !numberPattern.MatchString(rule.Number) {
