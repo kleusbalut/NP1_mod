@@ -19,7 +19,7 @@ android {
 }
 tasks.register('stagePlateAssets', Sync) {
     from('../models/plate') {
-        include 'detector.tflite', 'ocr.tflite', 'ppocrv6s_r4_w128.tflite', 'ppocrv5_r2-dictionary.json', 'plate-model.json', '*LICENSE*', '*LICENSING*', 'SOURCE.txt', 'notices/**'
+        include 'detector.tflite', 'ocr.tflite', 'ocr-kana.tflite', 'ocr-classification.tflite', 'ppocrv6s_r4_w128.tflite', 'ppocrv5_r2-dictionary.json', 'plate-model.json', '*LICENSE*', '*LICENSING*', 'SOURCE.txt', 'notices/**'
     }
     into layout.buildDirectory.dir('generated/plateAssets')
 }

@@ -134,6 +134,129 @@ public class RecorderTest {
     }
 
     @Test
+    public void laterFieldsSurviveAFrameWithoutMainNumber() {
+        Tracker tracker = new Tracker();
+        PlateEngine.Hit initial = hit();
+        initial.region = initial.classification = initial.kana = "";
+        Tracker.Track track = tracker.update(Collections.singletonList(initial), 0).get(0);
+        PlateEngine.Hit confirmed = hit();
+        confirmed.region = confirmed.classification = confirmed.kana = "";
+        tracker.update(Collections.singletonList(confirmed), 200);
+        track.saved = true;
+        track.persisted = track.snapshot();
+
+        for (int i = 0; i < 2; i++) {
+            PlateEngine.Hit details = hit();
+            details.number = "";
+            details.region = "相模";
+            details.classification = "341";
+            details.kana = "つ";
+            tracker.update(Collections.singletonList(details), 400 + 200L * i);
+        }
+
+        assertEquals("相模", track.region.value());
+        assertEquals("341", track.classification.value());
+        assertEquals("つ", track.kana.value());
+        assertTrue(track.ready());
+    }
+
+    @Test
+    public void independentReadersCanFillOneUnopposedFieldFrame() {
+        Tracker tracker = new Tracker();
+        PlateEngine.Hit first = hit();
+        first.region = "";
+        first.classificationProof = true;
+        Tracker.Track track = tracker.update(Collections.singletonList(first), 0).get(0);
+
+        PlateEngine.Hit second = hit();
+        second.region = "";
+        second.classification = "";
+        tracker.update(Collections.singletonList(second), 200);
+
+        assertEquals("300", track.classification.value());
+        assertTrue(track.ready());
+    }
+
+    @Test
+    public void oneCompleteTextReadFillsButConflictingTextReadsAbstain() {
+        Tracker.Track track = new Tracker.Track(1);
+        PlateEngine.Hit first = hit();
+        first.region = first.classification = first.kana = "";
+        PlateEngine.Hit text = hit();
+        text.region = text.kana = "";
+        text.classification = "530";
+        text.classificationText = true;
+        track.observe(first, 0);
+        track.observe(first, 200);
+        track.observe(text, 400);
+        assertEquals("530", track.classification.value());
+
+        PlateEngine.Hit conflict = hit();
+        conflict.region = conflict.kana = "";
+        conflict.classification = "580";
+        conflict.classificationText = true;
+        track.observe(conflict, 600);
+        assertEquals("", track.classification.value());
+    }
+
+    @Test
+    public void independentProofOutweighsRepeatedUnprovenGuesses() {
+        Tracker.Votes votes = new Tracker.Votes();
+        votes.add("め", false, false);
+        votes.add("め", false, false);
+        votes.add("ぬ", true, true);
+        assertEquals("ぬ", votes.value());
+
+        votes.add("み", true, true);
+        assertEquals("", votes.value());
+
+        votes.add("ぬ", true, true);
+        assertEquals("ぬ", votes.value());
+    }
+
+    @Test
+    public void persistedOptionalFieldSurvivesLaterAbstention() {
+        Tracker.Track track = new Tracker.Track(1);
+        PlateEngine.Hit first = hit();
+        first.kanaText = true;
+        PlateEngine.Hit second = hit();
+        second.kana = "";
+        track.observe(first, 0);
+        track.observe(second, 200);
+        track.markPersisted();
+        assertEquals(first.kana, track.kanaValue());
+
+        PlateEngine.Hit conflict = hit();
+        conflict.kana = "Y";
+        conflict.kanaText = true;
+        track.observe(conflict, 400);
+        assertEquals("", track.kana.value());
+        assertEquals(first.kana, track.kanaValue());
+        assertEquals(track.persisted, track.snapshot());
+    }
+
+    @Test
+    public void lexiconCtcKeepsNonGreedyWholeWordCandidate() throws Exception {
+        org.json.JSONArray dictionary = new org.json.JSONArray(new String[] {"", "相", "模", "多"});
+        // Greedy path is ambiguous at the first glyph, but the complete-word
+        // posterior still favors 相模 over 多摩 when CTC paths are summed.
+        float[] p = {
+            .05f, .46f, .01f, .45f,
+            .82f, .08f, .02f, .08f,
+            .04f, .01f, .94f, .01f,
+            .90f, .03f, .04f, .03f,
+        };
+        PlateEngine.LexMatch match =
+                PlateEngine.scoreLexicon(
+                        new PlateEngine.TextOutput(p, 4),
+                        dictionary,
+                        Arrays.asList("相模", "多模"));
+        assertEquals("相模", match.text);
+        assertTrue(match.posterior > .5f);
+        assertTrue(match.likelihood > 0);
+    }
+
+    @Test
     public void bundledModelsRunWithoutNetwork() throws Exception {
         try (PlateEngine engine = new PlateEngine(context.getAssets())) {
             Bitmap blank = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888);

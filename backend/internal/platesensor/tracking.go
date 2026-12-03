@@ -87,6 +87,8 @@ type serialEvidence struct {
 	wellShapedFrames       [2]string
 	wellShapedCrop         observation
 	fields                 [3]map[string]int
+	provenFields           [3]map[string]int
+	strongTextFields       [3]map[string]float64
 	corroboratedFields     [3]fieldEvidence
 	glareRegion            *glareRegionEvidence
 	steadyClass            fieldEvidence
@@ -441,6 +443,19 @@ func (t *plateTrack) vote(r plate.Reading, p EnginePlate, frame string, factor, 
 					addFieldVotes(&tally.shortClassConflicts, value, 1)
 				}
 			}
+			if voted && p.FieldScores != nil && p.FieldProofs != nil && (*p.FieldProofs)[i] &&
+				p.Box[2] >= 55 && p.Score >= .35 && (*p.FieldScores)[i] >= .75 &&
+				r.Number == p.Reading.Number && p.Reading.Confidence >= .70 {
+				addFieldVotes(&tally.provenFields[i], value, 1)
+			}
+			if voted && p.FieldScores != nil && p.Box[2] >= 55 && p.Score >= .35 &&
+				r.Number == p.Reading.Number && p.Reading.Confidence >= .70 &&
+				(p.SequenceNumber == r.Number || p.Verifier != nil && p.Verifier.Number == r.Number) {
+				if tally.strongTextFields[i] == nil {
+					tally.strongTextFields[i] = make(map[string]float64)
+				}
+				tally.strongTextFields[i][value] = max(tally.strongTextFields[i][value], (*p.FieldScores)[i])
+			}
 			if voted && p.FieldScores != nil && !t.fieldPolicy.explicitWidth && minWidth == plate.FieldMinWidth &&
 				p.Box[2] >= 55 && p.Box[2] < minWidth && frame != "" && p.Reading.Number == r.Number &&
 				p.Reading.Confidence >= .70 && p.Score >= .40 {
@@ -539,6 +554,15 @@ func (t *plateTrack) addEvidence(number string, incoming serialEvidence) {
 	}
 	for i, counts := range incoming.fields {
 		vote.corroboratedFields[i].merge(incoming.corroboratedFields[i])
+		for value, count := range incoming.provenFields[i] {
+			addFieldVotes(&vote.provenFields[i], value, count)
+		}
+		if vote.strongTextFields[i] == nil && len(incoming.strongTextFields[i]) != 0 {
+			vote.strongTextFields[i] = make(map[string]float64)
+		}
+		for value, peak := range incoming.strongTextFields[i] {
+			vote.strongTextFields[i][value] = max(vote.strongTextFields[i][value], peak)
+		}
 		for value, count := range counts {
 			addFieldVotes(&vote.fields[i], value, count)
 		}
@@ -801,6 +825,13 @@ func (t *plateTrack) detection(final bool) (plate.Detection, bool) {
 		*dst = plate.FieldConsensus(fields[i], minShare)
 		if *dst == "" {
 			*dst = vote.corroboratedFields[i].consensus(fields[i], minShare, i == 1)
+		}
+		if *dst == "" && support >= 2 && verified {
+			*dst = provenField(vote.provenFields[i], fields[i], vote.corroboratedFields[i].values)
+		}
+		if *dst == "" && support >= 2 && verified {
+			minimum := [...]float64{.90, .80, .90}[i]
+			*dst = strongTextField(vote.strongTextFields[i], fields[i], vote.corroboratedFields[i].values, minimum)
 		}
 		if i == 1 && *dst == "" && support >= 2 && verified {
 			*dst = vote.corroboratedFields[1].acrossWidths(fields[1], vote.strongWideClass)

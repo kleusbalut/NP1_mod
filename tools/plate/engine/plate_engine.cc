@@ -601,6 +601,7 @@ struct LexMatch {
   std::string text;
   double likelihood = 0;
   double posterior = 0;
+  int views = 0;
 };
 
 struct OCRText {
@@ -701,7 +702,7 @@ class CtcLexicon {
       }
     }
     if (selected.empty()) return {};
-    return {selected, std::exp(best / std::max<size_t>(1, utf8_tokens(selected).size())), std::exp(best - total)};
+    return {selected, std::exp(best / std::max<size_t>(1, utf8_tokens(selected).size())), std::exp(best - total), 1};
   }
 
  private:
@@ -1110,7 +1111,7 @@ class TextOCR {
   json refine(const uint8_t* frame, int W, int H, const Box& box,
               const Choice& base_class, const Choice& base_kana, Choice base_serial,
               ReadKana read_kana, ReadClass read_class, FrameProfile* profile, bool number_only,
-              std::array<float, 3>& field_scores) {
+              std::array<float, 3>& field_scores, std::array<bool, 3>& field_proofs) {
     profile_ = profile;
     struct ProfileReset {
       FrameProfile*& target;
@@ -1119,7 +1120,9 @@ class TextOCR {
     if (!main_.session) throw std::runtime_error("PP-OCR session unavailable");
     const auto recognize = [&] {
       field_scores.fill(0);
-      return refine_once(frame, W, H, box, base_class, base_kana, base_serial, read_kana, read_class, number_only, field_scores);
+      field_proofs.fill(false);
+      return refine_once(frame, W, H, box, base_class, base_kana, base_serial, read_kana, read_class,
+                         number_only, field_scores, field_proofs);
     };
     for (;;) {
       try {
@@ -1448,15 +1451,19 @@ class TextOCR {
     if (probs.size() < rects.size() * stride) throw std::runtime_error("MNN GPU batch output truncated");
     LexMatch best;
     std::set<std::string> strong;
+    std::map<std::string, int> support;
     for (size_t i = 0; i < rects.size(); ++i) {
       LexMatch match = lexicon.score(probs.data() + i * stride, steps, static_cast<int>(main_.dictionary.size()));
       if (match.posterior < .9) continue;
+      if (match.likelihood >= .6) ++support[match.text];
       if (!known.empty() && match.text == known && match.likelihood >= std::max(.6, threshold)) return match;
       if (match.likelihood >= .6) strong.insert(match.text);
       if (known.empty() && strong.size() > 1) return {};
       if (match.likelihood > best.likelihood) best = match;
     }
-    return strong.size() > 1 ? LexMatch{} : best;
+    if (strong.size() > 1) return {};
+    best.views = support[best.text];
+    return best;
   }
 
   std::string region_context_gpu(const uint8_t* frame, int W, int H, const Box& box,
@@ -1476,7 +1483,8 @@ class TextOCR {
   template <typename ReadKana, typename ReadClass>
   json refine_once(const uint8_t* frame, int W, int H, const Box& box,
                    const Choice& base_class, const Choice& base_kana, const Choice& base_serial,
-                   ReadKana read_kana, ReadClass read_class, bool number_only, std::array<float, 3>& field_scores) {
+                   ReadKana read_kana, ReadClass read_class, bool number_only,
+                   std::array<float, 3>& field_scores, std::array<bool, 3>& field_proofs) {
     static const std::vector<std::array<double, 4>> region_rects{{{.194, 0, .519, .325}}, {{.15, 0, .53, .37}}, {{.12, 0, .56, .42}}};
 
     std::string classification = base_class.confidence >= .6f ? base_class.text : "";
@@ -1556,24 +1564,58 @@ class TextOCR {
     std::string region = region_match.likelihood >= region_threshold_ ? region_match.text : "";
     if (kana_match.likelihood >= kana_threshold_) kana = kana_match.text;
     else if (!kana.empty() && kana_match.likelihood >= .6 && kana_match.text != kana) kana.clear();
-    else if (kana.empty()) {
-      auto trained = read_kana();
-      if (trained.confidence >= .98f && trained.text == base_kana.text) kana = trained.text;
+    // The two compact field readers use different crops and training targets
+    // from the whole-plate and PP-OCR models. Run them on every full pass so
+    // two independent readers can correct a confident but wrong singleton.
+    const auto trained_kana = read_kana();
+    const auto trained_class = read_class();
+    const bool kana_aux_base = !trained_kana.text.empty() && trained_kana.text == base_kana.text &&
+      trained_kana.confidence >= .92f && base_kana.confidence >= .80f;
+    const bool kana_aux_text = !trained_kana.text.empty() && trained_kana.text == kana_match.text &&
+      trained_kana.confidence >= .92f && kana_match.likelihood >= .75;
+    if (kana_aux_base || kana_aux_text) {
+      kana = trained_kana.text;
+      field_scores[2] = std::max({field_scores[2], trained_kana.confidence,
+                                  static_cast<float>(kana_match.text == kana ? kana_match.likelihood : 0.)});
+      field_proofs[2] = true;
+    } else if (kana.empty() && trained_kana.confidence >= .98f && trained_kana.text == base_kana.text) {
+      kana = trained_kana.text;
     }
-    if (classification.empty()) {
-      auto trained = read_class();
-      if (trained.confidence >= .98f && trained.text == base_class.text) classification = trained.text;
+    const bool class_aux_base = !trained_class.text.empty() && trained_class.text == base_class.text &&
+      trained_class.confidence >= .92f && base_class.confidence >= .80f;
+    if (class_aux_base) {
+      classification = trained_class.text;
+      field_scores[1] = trained_class.confidence;
+      field_proofs[1] = true;
+    } else if (classification.empty() && trained_class.confidence >= .98f && trained_class.text == base_class.text) {
+      classification = trained_class.text;
     }
+    field_proofs[0] = !region.empty() && region_match.views >= 2 && region_match.likelihood >= .80;
+    field_proofs[2] = field_proofs[2] || !kana.empty() &&
+      (kana_match.views >= 2 && kana_match.likelihood >= .80 ||
+       kana == base_kana.text && base_kana.confidence >= .90f && kana_match.likelihood >= .80);
     if (!top_rects_.empty()) {
       auto top = top_read(main_, frame, W, H, box, classification.size() < 3, base_class.text);
       if (!top.region.empty()) {
         region = region.empty() || region == top.region ? top.region : "";
-        if (!region.empty()) field_scores[0] = top.region_score;
+        if (!region.empty()) {
+          field_scores[0] = top.region_score;
+          field_proofs[0] = field_proofs[0] || top.region_views >= 2 && top.region_score >= .75f;
+        }
       }
+      const bool top_class_proof = !top.classification.empty() &&
+        (top.class_views >= 2 && top.class_score >= .75f ||
+         top.classification == base_class.text && base_class.confidence >= .85f && top.class_score >= .75f ||
+         top.classification == trained_class.text && trained_class.confidence >= .92f && top.class_score >= .70f);
       if (!top.classification.empty() && (top.class_override || (classification.empty() && top_class_fill_))) {
         classification = top.classification;
         field_scores[1] = top.class_score;
       }
+      if (top_class_proof && top.classification == trained_class.text) {
+        classification = top.classification;
+        field_scores[1] = std::max(top.class_score, trained_class.confidence);
+      }
+      field_proofs[1] = field_proofs[1] || top_class_proof && classification == top.classification;
     }
     if (night_fallback_) {
       const bool need_reg_ctx = region.empty() && !classification.empty();
@@ -1601,8 +1643,8 @@ class TextOCR {
           kana = kana_context(frame, W, H, box, serial, {{{0, .34, 1, 1}}, {{.015, .40, .99, .98}}});
       }
       // Both contextual readers require two agreeing crops from this frame.
-      if (need_reg_ctx && !region.empty()) field_scores[0] = .95f;
-      if (need_kana_ctx && !kana.empty()) field_scores[2] = .95f;
+      if (need_reg_ctx && !region.empty()) field_scores[0] = .95f, field_proofs[0] = true;
+      if (need_kana_ctx && !kana.empty()) field_scores[2] = .95f, field_proofs[2] = true;
     }
     if (!region.empty() && region == region_match.text)
       field_scores[0] = std::max(field_scores[0], static_cast<float>(region_match.likelihood));
@@ -1621,19 +1663,28 @@ class TextOCR {
                const std::string& known, double threshold) {
     LexMatch best;
     std::set<std::string> strong;
+    std::map<std::string, int> support;
     for (const auto& rect : rects) {
       const auto result = infer(rec, frame, W, H, box, rect);
       LexMatch match = lexicon.score(result.values, result.steps, static_cast<int>(result.classes));
       if (match.posterior < .9) continue;
+      if (match.likelihood >= .6) ++support[match.text];
       if (!known.empty() && match.text == known && match.likelihood >= std::max(.6, threshold)) return match;
       if (match.likelihood >= .6) strong.insert(match.text);
       if (known.empty() && strong.size() > 1) return {};
       if (match.likelihood > best.likelihood) best = match;
     }
-    return strong.size() > 1 ? LexMatch{} : best;
+    if (strong.size() > 1) return {};
+    best.views = support[best.text];
+    return best;
   }
 
-  struct TopRead { std::string region, classification; bool class_override = false; float class_score = 0, region_score = 0; };
+  struct TopRead {
+    std::string region, classification;
+    bool class_override = false;
+    float class_score = 0, region_score = 0;
+    int region_views = 0, class_views = 0;
+  };
 
   // Region and class digits from whole top-row views. Each view is greedily decoded into tokens with the
   // per-token maximum probability vector; the leading name characters are aligned to every region name
@@ -1642,6 +1693,7 @@ class TextOCR {
     const size_t C = rec.dictionary.size();
     std::vector<double> total(region_names_.size(), 0.);
     std::vector<std::pair<std::string, double>> classes;
+    std::map<std::string, int> class_views;
     int with_region = 0, views = 0;
     for (const auto& rect : top_rects_) {
       ++views;
@@ -1681,6 +1733,7 @@ class TextOCR {
         for (size_t r = 0; r < region_names_.size(); ++r) total[r] += align_cost(vectors, name, region_names_[r].second);
       }
       if (valid_classification(klass)) {
+        ++class_views[klass];
         auto entry = std::find_if(classes.begin(), classes.end(), [&](const auto& item) { return item.first == klass; });
         if (entry == classes.end()) classes.emplace_back(klass, class_minimum);
         else entry->second += class_minimum;
@@ -1695,6 +1748,7 @@ class TextOCR {
       size_t length = region_names_[best].second.size();
       if (total[best] / with_region <= top_max_cost_ * length && posterior >= top_posterior_) {
         out.region = region_names_[best].first;
+        out.region_views = with_region;
         const double likelihood = std::exp(-total[best] / (with_region * length));
         out.region_score = static_cast<float>(std::min(posterior, likelihood));
       }
@@ -1707,6 +1761,7 @@ class TextOCR {
       if (out.class_override || (sum > 0 && best->second / views >= top_class_minimum_ && best->second / sum >= top_class_share_)) {
         out.classification = best->first;
         out.class_score = static_cast<float>(best->second / views);
+        out.class_views = class_views[best->first];
       }
     }
     // Lower edges of top-row glyphs can fall outside the tight views on a tilted plate.
@@ -1731,6 +1786,7 @@ class TextOCR {
             out.classification = full;
             out.class_override = true;
             out.class_score = confidence;
+            out.class_views = std::max(out.class_views, 2);
             if (out.region.empty()) out.region = match_region_context_text(expanded, full);
           }
         }
@@ -2917,6 +2973,7 @@ class Engine {
       ++profile->ocr_reads;
     }
     std::array<float, 3> field_scores{};
+    std::array<bool, 3> field_proofs{};
     const auto verified = [&](json reading) {
       // The whole-plate reader also sees the region on number-only passes.
       // Admit only strong reads on a wide crop with the same main number.
@@ -2978,9 +3035,16 @@ class Engine {
           (*evidence)["classPrefixConflict"] = true;
         if (field_scores[2] >= .60f && !reading.at("kana").get_ref<const std::string&>().empty())
           (*evidence)["textDesignator"] = true;
+        field_proofs[0] = field_proofs[0] ||
+          reading.at("region") == base_region.text && base_region.confidence >= .90f && field_scores[0] >= .75f;
+        field_proofs[1] = field_proofs[1] ||
+          reading.at("class") == base_class.text && base_class.confidence >= .90f && field_scores[1] >= .75f;
+        field_proofs[2] = field_proofs[2] ||
+          reading.at("kana") == base_kana.text && base_kana.confidence >= .90f && field_scores[2] >= .75f;
         (*evidence)["fieldScores"] = {std::max(field_scores[0], score("region", base_region)),
                                       std::max(field_scores[1], score("class", base_class)),
                                       std::max(field_scores[2], score("kana", base_kana))};
+        (*evidence)["fieldProofs"] = field_proofs;
       }
       return reading;
     };
@@ -2996,7 +3060,8 @@ class Engine {
       const double auxiliary_before_refine = profile ? profile->auxiliary_ocr : 0;
       auto reading = text_ocr_->refine(f, W, H, b, base_class, base_kana, base_serial,
                                        [&] { return auxiliary(aux_kana_.get()); },
-                                       [&] { return auxiliary(aux_class_.get()); }, profile, number_only, field_scores);
+                                       [&] { return auxiliary(aux_class_.get()); }, profile, number_only,
+                                       field_scores, field_proofs);
       if (profile) profile->text += elapsed_ms(text_start) - (profile->auxiliary_ocr - auxiliary_before_refine);
       return verified(std::move(reading));
     }

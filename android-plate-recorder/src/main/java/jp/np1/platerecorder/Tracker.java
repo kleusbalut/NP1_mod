@@ -14,6 +14,7 @@ final class Tracker {
         PlateEngine.Hit hit, photo;
         byte[] jpeg;
         String number = "", persisted = "";
+        String persistedRegion = "", persistedClassification = "", persistedKana = "";
         final String event = UUID.randomUUID().toString().replace("-", "");
         final Votes region = new Votes(), classification = new Votes(), kana = new Votes();
         float confidence;
@@ -22,7 +23,26 @@ final class Tracker {
 
         void observe(PlateEngine.Hit current, long now) {
             hit = current;
-            if (current.number.isEmpty() && (saved || now - lastRead <= 650)) return;
+            if (current.number.isEmpty() && !number.isEmpty()) {
+                // Keep harvesting optional fields after the main number has
+                // been established.  OCR can lose a digit transiently even
+                // while a later view makes the upper row or kana clearer.
+                region.add(current.region, current.regionProof, current.regionText);
+                classification.add(
+                        current.classification,
+                        current.classificationProof,
+                        current.classificationText);
+                kana.add(current.kana, current.kanaProof, current.kanaText);
+                if ((!current.region.isEmpty()
+                                || !current.classification.isEmpty()
+                                || !current.kana.isEmpty())
+                        && (photo == null || quality(current) > quality(photo))) {
+                    photo = current;
+                    photoVersion++;
+                    jpeg = null;
+                }
+                return;
+            }
             if (!current.number.isEmpty()) lastRead = now;
             if (current.number.isEmpty() || !current.number.equals(number)) {
                 number = current.number;
@@ -38,9 +58,12 @@ final class Tracker {
             if (number.isEmpty()) return;
             agreement++;
             confidence = Math.max(confidence, current.confidence);
-            region.add(current.region);
-            classification.add(current.classification);
-            kana.add(current.kana);
+            region.add(current.region, current.regionProof, current.regionText);
+            classification.add(
+                    current.classification,
+                    current.classificationProof,
+                    current.classificationText);
+            kana.add(current.kana, current.kanaProof, current.kanaText);
             if (photo == null || quality(current) > quality(photo)) {
                 photo = current;
                 photoVersion++;
@@ -68,15 +91,42 @@ final class Tracker {
         }
 
         String snapshot() {
-            return region.value()
+            return regionValue()
                     + "|"
-                    + classification.value()
+                    + classificationValue()
                     + "|"
-                    + kana.value()
+                    + kanaValue()
                     + "|"
                     + Math.round(confidence * 100)
                     + "|"
                     + photoVersion;
+        }
+
+        private String retained(Votes votes, String persistedValue) {
+            String current = votes.value();
+            return current.isEmpty() ? persistedValue : current;
+        }
+
+        String regionValue() {
+            return retained(region, persistedRegion);
+        }
+
+        String classificationValue() {
+            return retained(classification, persistedClassification);
+        }
+
+        String kanaValue() {
+            return retained(kana, persistedKana);
+        }
+
+        void markPersisted() {
+            String value = region.value();
+            if (!value.isEmpty()) persistedRegion = value;
+            value = classification.value();
+            if (!value.isEmpty()) persistedClassification = value;
+            value = kana.value();
+            if (!value.isEmpty()) persistedKana = value;
+            persisted = snapshot();
         }
 
         Track(int id) {
@@ -94,22 +144,52 @@ final class Tracker {
 
     static final class Votes {
         final Map<String, Integer> counts = new HashMap<>();
+        final Set<String> proven = new HashSet<>();
+        final Set<String> strongText = new HashSet<>();
         int total;
 
         void clear() {
             counts.clear();
+            proven.clear();
+            strongText.clear();
             total = 0;
         }
 
-        void add(String value) {
+        void add(String value, boolean proof, boolean text) {
             if (value.isEmpty()) return;
             counts.put(value, counts.getOrDefault(value, 0) + 1);
+            if (proof) proven.add(value);
+            if (text) strongText.add(value);
             total++;
         }
 
         String value() {
+            // Agreement between independent readers is stronger evidence than
+            // repeated guesses from one reader on adjacent video frames.
+            // Prefer a sole independently-proven value, but abstain when the
+            // independent readers themselves disagree.
+            String provenValue = "";
+            int provenCount = 0, secondCount = 0;
+            for (String value : proven) {
+                if (!counts.containsKey(value)) continue;
+                int count = counts.get(value);
+                if (count > provenCount) {
+                    secondCount = provenCount;
+                    provenCount = count;
+                    provenValue = value;
+                } else if (count > secondCount) {
+                    secondCount = count;
+                }
+            }
+            if (!provenValue.isEmpty()
+                    && (proven.size() == 1 || provenCount >= 2 && provenCount > secondCount))
+                return provenValue;
+            if (proven.size() > 1) return "";
             for (Map.Entry<String, Integer> e : counts.entrySet())
-                if (e.getValue() >= 2 && 3L * e.getValue() >= 2L * total) return e.getKey();
+                if ((e.getValue() >= 2 && 3L * e.getValue() >= 2L * total)
+                        || (counts.size() == 1
+                                && (proven.contains(e.getKey())
+                                        || strongText.contains(e.getKey())))) return e.getKey();
             return "";
         }
     }

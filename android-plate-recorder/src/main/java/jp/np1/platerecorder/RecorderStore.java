@@ -155,9 +155,9 @@ final class RecorderStore extends SQLiteOpenHelper {
         if (track.jpeg == null) track.jpeg = encode(frame);
         JSONObject reading =
                 new JSONObject()
-                        .put("region", track.region.value())
-                        .put("class", track.classification.value())
-                        .put("kana", track.kana.value())
+                        .put("region", track.regionValue())
+                        .put("class", track.classificationValue())
+                        .put("kana", track.kanaValue())
                         .put("number", track.number)
                         .put("confidence", track.confidence);
         if (!track.saved) {
@@ -201,7 +201,7 @@ final class RecorderStore extends SQLiteOpenHelper {
             }
         }
         track.saved = true;
-        track.persisted = track.snapshot();
+        track.markPersisted();
     }
 
     int savePhoto(

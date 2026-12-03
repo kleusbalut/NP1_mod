@@ -75,6 +75,72 @@ func TestCorroboratedOptionalFieldWithWideOrJoinedEvidence(t *testing.T) {
 		t.Fatalf("overlapping evidence %q", got)
 	}
 }
+
+func TestWithinFrameProofFillsOnlyUnopposedField(t *testing.T) {
+	start := time.Unix(50, 0)
+	for _, tc := range []struct {
+		name, second string
+		want         bool
+	}{
+		{name: "independent readers on one exposure", want: true},
+		{name: "later conflicting read", second: "301"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := plateTrack{first: start}
+			for i := range 2 {
+				class := ""
+				proof := false
+				if i == 0 {
+					class, proof = "300", true
+				} else if tc.second != "" {
+					class = tc.second
+				}
+				p := EnginePlate{
+					Box:         [4]int{720, 460, 80, 40},
+					Score:       .82,
+					Reading:     plate.Reading{Number: "1234", Class: class, Confidence: .92},
+					FieldScores: &[3]float64{0, .94, 0},
+					FieldProofs: &[3]bool{false, proof, false},
+				}
+				tr.observe(start.Add(time.Duration(i)*time.Second), start, p, strconv.Itoa(i), .6)
+			}
+			d, ok := tr.detection(true)
+			if !ok || (d.Reading.Class == "300") != tc.want {
+				t.Fatalf("reading %+v, expected proof %v", d.Reading, tc.want)
+			}
+		})
+	}
+}
+
+func TestStrongLateTextFieldFillsOnlyUnopposedField(t *testing.T) {
+	start := time.Unix(1700000000, 0)
+	makeTrack := func(conflict bool) *plateTrack {
+		track := &plateTrack{first: start}
+		for i := range 3 {
+			at := start.Add(time.Duration(i) * 300 * time.Millisecond)
+			reading := plate.Reading{Number: "1234", Confidence: .91}
+			fieldScores := [3]float64{}
+			if i == 2 {
+				reading.Class = "530"
+				fieldScores[1] = .82
+			} else if conflict && i == 1 {
+				reading.Class = "580"
+				fieldScores[1] = .83
+			}
+			p := EnginePlate{Box: [4]int{700, 500, 62, 34}, Score: .72, Reading: reading,
+				Verifier: &reading, SequenceNumber: reading.Number, FieldScores: &fieldScores}
+			track.observe(at, at, p, strconv.Itoa(i+1), .60)
+		}
+		return track
+	}
+	if detection, ok := makeTrack(false).detection(true); !ok || detection.Reading.Class != "530" {
+		t.Fatalf("unopposed strong text field was lost: %#v, %v", detection.Reading, ok)
+	}
+	if detection, ok := makeTrack(true).detection(true); !ok || detection.Reading.Class != "" {
+		t.Fatalf("conflicting singleton must abstain: %#v, %v", detection.Reading, ok)
+	}
+}
+
 func TestExplicitFieldWidthIsRespected(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "plate")

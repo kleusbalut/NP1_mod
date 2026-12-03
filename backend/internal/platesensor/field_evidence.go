@@ -165,3 +165,55 @@ func classLengthDisputed(value string, values, conflicts map[string]int) bool {
 	}
 	return longerReads >= 2
 }
+
+// A field independently confirmed by two readers in one exposure may fill a
+// stable number track. Any contradictory reading still forces abstention.
+func provenField(proofs, wide, narrow map[string]int) string {
+	if len(proofs) != 1 {
+		return ""
+	}
+	for value, count := range proofs {
+		if value == "" || count < 1 {
+			return ""
+		}
+		for alternative, n := range wide {
+			if n > 0 && alternative != value {
+				return ""
+			}
+		}
+		for alternative, n := range narrow {
+			if n > 0 && alternative != value {
+				return ""
+			}
+		}
+		return value
+	}
+	return ""
+}
+
+// A complete text-model field already requires a high per-character score.
+// On a stable, independently verified serial track, keep one such late read
+// when every other view either agrees or abstains.  This is deliberately more
+// conservative for kana and regions, where a plausible wrong glyph is common.
+func strongTextField(strong map[string]float64, wide, narrow map[string]int, minimum float64) string {
+	if len(strong) != 1 {
+		return ""
+	}
+	for value, peak := range strong {
+		if value == "" || math.IsNaN(peak) || peak < minimum || peak > 1 {
+			return ""
+		}
+		for alternative, n := range wide {
+			if n > 0 && alternative != value {
+				return ""
+			}
+		}
+		for alternative, n := range narrow {
+			if n > 0 && alternative != value {
+				return ""
+			}
+		}
+		return value
+	}
+	return ""
+}
