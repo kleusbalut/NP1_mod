@@ -27,6 +27,12 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--videos", type=Path, required=True)
     parser.add_argument("--package", type=Path, required=True)
+    parser.add_argument(
+        "--engine",
+        type=Path,
+        default=ROOT / "artifacts/plate/plate-engine-host",
+        help="Host engine executable (defaults to the current worktree build)",
+    )
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--glob", default="FILEM_*.MP4")
     parser.add_argument("--fps", type=float, default=0.5)
@@ -96,9 +102,7 @@ def main() -> None:
     videos = [video for video in videos if video.name not in done]
     args.out.parent.mkdir(parents=True, exist_ok=True)
     config = args.package / "plate-model.json"
-    engine = EngineProcess(
-        ROOT / "artifacts/plate/plate-engine-host", args.package, config, host=True
-    )
+    engine = EngineProcess(args.engine, args.package, config, host=True)
     started = time.time()
     frame_total = 0
     try:
