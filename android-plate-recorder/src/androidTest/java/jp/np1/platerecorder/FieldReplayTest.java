@@ -52,7 +52,11 @@ public class FieldReplayTest {
                                         .put("number", h.number)
                                         .put("region", h.region)
                                         .put("class", h.classification)
+                                        .put("classAux", h.classificationAux)
+                                        .put("classAuxConfidence", h.classificationAuxConfidence)
                                         .put("kana", h.kana)
+                                        .put("kanaAux", h.kanaAux)
+                                        .put("kanaAuxConfidence", h.kanaAuxConfidence)
                                         .put(
                                                 "box",
                                                 new JSONArray(
@@ -65,7 +69,7 @@ public class FieldReplayTest {
                         if (!stage.equals("baseline")
                                 && t.photo == h
                                 && t.jpeg == null
-                                && !h.number.isEmpty()) t.jpeg = RecorderStore.encode(frame);
+                                && !t.number.isEmpty()) t.jpeg = RecorderStore.encode(frame);
                         if (t.ready()) {
                             db.save("", t, frame, System.currentTimeMillis(), null);
                             t.saved = true;

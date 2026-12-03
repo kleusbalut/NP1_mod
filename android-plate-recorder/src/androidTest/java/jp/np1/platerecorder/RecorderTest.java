@@ -161,6 +161,26 @@ public class RecorderTest {
     }
 
     @Test
+    public void optionalVotesImmediatelyBeforeTheNumberAreRetained() {
+        Tracker tracker = new Tracker();
+        PlateEngine.Hit early = hit();
+        early.number = "";
+        early.region = early.classification = "";
+        early.kana = "す";
+        early.kanaText = true;
+        tracker.update(Collections.singletonList(early), 0);
+
+        PlateEngine.Hit numbered = hit();
+        numbered.region = numbered.classification = numbered.kana = "";
+        Tracker.Track track = tracker.update(Collections.singletonList(numbered), 200).get(0);
+        tracker.update(Collections.singletonList(numbered), 400);
+
+        assertEquals("す", track.kanaValue());
+        assertTrue(track.ready());
+        assertFalse(track.photo.number.isEmpty());
+    }
+
+    @Test
     public void independentReadersCanFillOneUnopposedFieldFrame() {
         Tracker tracker = new Tracker();
         PlateEngine.Hit first = hit();
@@ -212,6 +232,88 @@ public class RecorderTest {
 
         votes.add("ぬ", true, true);
         assertEquals("ぬ", votes.value());
+    }
+
+    @Test
+    public void repeatedAuxClassCorrectsOnlyAnUnprovenConflict() {
+        Tracker.Track blank = new Tracker.Track(0);
+        for (int i = 1; i <= 2; i++) {
+            PlateEngine.Hit auxiliary = hit();
+            auxiliary.classification = "";
+            auxiliary.classificationAux = "541";
+            blank.observe(auxiliary, i * 200L);
+        }
+        assertEquals("", blank.classificationValue());
+        PlateEngine.Hit accepted = hit();
+        accepted.classification = "";
+        accepted.classificationAux = "541";
+        blank.observe(accepted, 600L);
+        assertEquals("541", blank.classificationValue());
+        assertSame(accepted, blank.photo);
+
+        Tracker.Track track = new Tracker.Track(1);
+        PlateEngine.Hit text = hit();
+        text.classification = "581";
+        text.classificationText = true;
+        track.observe(text, 0);
+        for (int i = 1; i <= 3; i++) {
+            PlateEngine.Hit auxiliary = hit();
+            auxiliary.classification = "";
+            auxiliary.classificationAux = "541";
+            track.observe(auxiliary, i * 200L);
+        }
+        assertEquals("541", track.classificationValue());
+
+        Tracker.Track proven = new Tracker.Track(2);
+        text = hit();
+        text.classification = "581";
+        text.classificationProof = true;
+        proven.observe(text, 0);
+        for (int i = 1; i <= 4; i++) {
+            PlateEngine.Hit auxiliary = hit();
+            auxiliary.classification = "";
+            auxiliary.classificationAux = "541";
+            proven.observe(auxiliary, i * 200L);
+        }
+        assertEquals("581", proven.classificationValue());
+
+    }
+
+    @Test
+    public void kanaAuxRequiresThreeVotesAndOnlyReplacesUnprovenPrimary() {
+        Tracker.Track track = new Tracker.Track(3);
+        for (int i = 0; i < 2; i++) {
+            PlateEngine.Hit auxiliary = hit();
+            auxiliary.kana = "";
+            auxiliary.kanaAux = "ぬ";
+            track.observe(auxiliary, i * 200L);
+        }
+        assertEquals("", track.kanaValue());
+        PlateEngine.Hit third = hit();
+        third.kana = "";
+        third.kanaAux = "ぬ";
+        track.observe(third, 400);
+        assertEquals("ぬ", track.kanaValue());
+        assertSame(third, track.photo);
+
+        PlateEngine.Hit primary = hit();
+        primary.kana = "め";
+        primary.kanaText = true;
+        track.observe(primary, 600);
+        assertEquals("ぬ", track.kanaValue());
+
+        Tracker.Track proven = new Tracker.Track(4);
+        primary = hit();
+        primary.kana = "め";
+        primary.kanaProof = true;
+        proven.observe(primary, 0);
+        for (int i = 1; i <= 4; i++) {
+            PlateEngine.Hit auxiliary = hit();
+            auxiliary.kana = "";
+            auxiliary.kanaAux = "ぬ";
+            proven.observe(auxiliary, i * 200L);
+        }
+        assertEquals("め", proven.kanaValue());
     }
 
     @Test

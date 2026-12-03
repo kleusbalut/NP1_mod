@@ -356,7 +356,7 @@
     "fieldReaders": {
       "kana": {
         "file": "ocr-kana.tflite",
-        "sha256": "4c8b2860acb660f13f65739cda1178b5a96c4c20d618b67bf6564bd4ab506101",
+        "sha256": "6d8a4fc8450451e2f9fa45865a6e61d2d2186df90db2564dfd52a1e4e692565f",
         "rect": [
           -0.02,
           0.35,
@@ -369,7 +369,7 @@
       },
       "classification": {
         "file": "ocr-classification.tflite",
-        "sha256": "65bae4df053331d88235bdd50aaec2bd929ab2e5adb21f6179efba90753e3732",
+        "sha256": "3d9291f9383c711c105617f0ca4462b442a247c1b9232fd3fd92a4c8a8650acf",
         "rect": [
           0.48,
           -0.03,

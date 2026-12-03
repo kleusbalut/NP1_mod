@@ -7,7 +7,7 @@ android {
         minSdk 26
         targetSdk 35
         versionCode 4
-        versionName '0.9.0'
+        versionName '0.8.1'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     compileOptions {
@@ -19,7 +19,23 @@ android {
 }
 tasks.register('stagePlateAssets', Sync) {
     from('../models/plate') {
-        include 'detector.tflite', 'ocr.tflite', 'ocr-kana.tflite', 'ocr-classification.tflite', 'ppocrv6s_r4_w128.tflite', 'ppocrv5_r2-dictionary.json', 'plate-model.json', '*LICENSE*', '*LICENSING*', 'SOURCE.txt', 'notices/**'
+        include 'detector.tflite', 'ocr.tflite', 'ppocrv6s_r4_w128.tflite', 'ppocrv5_r2-dictionary.json', 'plate-model.json', '*LICENSE*', '*LICENSING*', 'SOURCE.txt', 'notices/**'
+    }
+    def classificationOverride = providers.gradleProperty('plateClassificationModel')
+    if (classificationOverride.isPresent()) {
+        from(classificationOverride.get()) {
+            rename { 'ocr-classification.tflite' }
+        }
+    } else {
+        from('../models/plate/ocr-classification.tflite')
+    }
+    def kanaOverride = providers.gradleProperty('plateKanaModel')
+    if (kanaOverride.isPresent()) {
+        from(kanaOverride.get()) {
+            rename { 'ocr-kana.tflite' }
+        }
+    } else {
+        from('../models/plate/ocr-kana.tflite')
     }
     into layout.buildDirectory.dir('generated/plateAssets')
 }

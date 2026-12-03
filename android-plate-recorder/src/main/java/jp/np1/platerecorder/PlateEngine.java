@@ -63,7 +63,8 @@ final class PlateEngine implements AutoCloseable {
     static final class Hit {
         final RectF box;
         final float score;
-        String number = "", region = "", classification = "", kana = "";
+        String number = "", region = "", classification = "", classificationAux = "", kana = "", kanaAux = "";
+        float classificationAuxConfidence, kanaAuxConfidence;
         float confidence;
         boolean regionProof, classificationProof, kanaProof;
         boolean regionText, classificationText, kanaText;
@@ -264,7 +265,10 @@ final class PlateEngine implements AutoCloseable {
 
     private void read(Bitmap frame, Hit hit) throws JSONException {
         readPrimary(frame, hit, .06f);
-        if (hit.number.isEmpty() && hit.box.width() * frame.getWidth() >= 35) {
+        // The primary reader is trained with distance degradation below this
+        // size. Retry every detector-qualified plate instead of abandoning a
+        // clear but small plate after the first crop margin.
+        if (hit.number.isEmpty() && hit.box.width() * frame.getWidth() >= 24) {
             Hit retry = new Hit(hit.box, hit.score);
             readPrimary(frame, retry, .10f);
             if (!retry.number.isEmpty() && retry.confidence >= .72f) {
@@ -339,7 +343,10 @@ final class PlateEngine implements AutoCloseable {
         // A track may already have a stable main number while this particular
         // exposure loses one digit.  The upper row and designator are still
         // useful, so read them on a sufficiently large, reliable detection.
-        if (hit.box.width() * frame.getWidth() >= 55
+        // Auxiliary readers are trained down to 38 px. Keep a small safety
+        // margin, but do not wait for 55 px while an approaching vehicle may
+        // already expose a stable upper row or designator.
+        if (hit.box.width() * frame.getWidth() >= 45
                 && (!hit.number.isEmpty() || hit.score >= .40f)) {
             String primaryRegion = hit.region;
             String primaryClass = hit.classification;
@@ -436,8 +443,23 @@ final class PlateEngine implements AutoCloseable {
                             mark.equals(readText(frame, hit.box, .015f, .40f, .255f, .95f));
             }
             // The compact readers use separate crops and training targets.
-            // Treat their agreement as independent evidence, but never let a
-            // compact reader replace a field by itself.
+            // A very strong class read may cast an unproven vote when the
+            // other readers abstain; Tracker still requires the same value in
+            // multiple exposures.  It never replaces a non-empty field.
+            if (hit.classification.isEmpty()
+                    && !trainedClass.text.isEmpty()
+                    && trainedClass.confidence >= .96f) {
+                hit.classification = trainedClass.text;
+            }
+            // Photo-validation precision is 82%+ at 0.80. Keep direct
+            // per-frame filling at 0.96 above; this weaker channel is only a
+            // temporal vote and Tracker requires the same value 3 times.
+            hit.classificationAuxConfidence = trainedClass.confidence;
+            hit.kanaAuxConfidence = trainedKana.confidence;
+            if (!trainedClass.text.isEmpty() && trainedClass.confidence >= .45f)
+                hit.classificationAux = trainedClass.text;
+            if (!trainedKana.text.isEmpty() && trainedKana.confidence >= .985f)
+                hit.kanaAux = trainedKana.text;
             if (!trainedKana.text.isEmpty()
                     && trainedKana.confidence >= .92f
                     && trainedKana.text.equals(hit.kana)
@@ -609,9 +631,22 @@ final class PlateEngine implements AutoCloseable {
     }
 
     private AuxChoice readAuxKana(Bitmap frame, RectF box) throws JSONException {
-        runAux(kanaReader, frame, box, kanaReaderRect);
         JSONArray labels = heads.getJSONObject(4).getJSONArray("labels");
-        float[] values = probabilities(kanaReader, 0, labels.length());
+        float[] values = auxProbabilities(kanaReader, frame, box, kanaReaderRect, labels.length());
+        AuxChoice first = chooseKana(labels, values);
+        if (first.confidence >= .985f) return first;
+        float[] alternate =
+                auxProbabilities(
+                        kanaReader,
+                        frame,
+                        box,
+                        new RectF(.015f, .40f, .255f, .95f),
+                        labels.length());
+        for (int i = 0; i < values.length; i++) values[i] = (values[i] + alternate[i]) / 2;
+        return chooseKana(labels, values);
+    }
+
+    private AuxChoice chooseKana(JSONArray labels, float[] values) throws JSONException {
         int best = -1;
         for (int i = 1; i < labels.length(); i++)
             if (designators.contains(labels.getString(i))
@@ -622,15 +657,42 @@ final class PlateEngine implements AutoCloseable {
     }
 
     private AuxChoice readAuxClassification(Bitmap frame, RectF box) throws JSONException {
-        runAux(classificationReader, frame, box, classificationReaderRect);
+        float[][] values =
+                classificationProbabilities(frame, box, classificationReaderRect);
+        AuxChoice first = chooseClassification(values);
+        if (first.confidence >= .96f) return first;
+        float[][] alternate =
+                classificationProbabilities(
+                        frame, box, new RectF(.45f, -.06f, .98f, .47f));
+        for (int i = 0; i < values.length; i++)
+            for (int j = 0; j < values[i].length; j++)
+                values[i][j] = (values[i][j] + alternate[i][j]) / 2;
+        return chooseClassification(values);
+    }
+
+    private float[] auxProbabilities(
+            Model model, Bitmap frame, RectF box, RectF relative, int count) {
+        runAux(model, frame, box, relative);
+        return probabilities(model, 0, count);
+    }
+
+    private float[][] classificationProbabilities(Bitmap frame, RectF box, RectF relative)
+            throws JSONException {
+        runAux(classificationReader, frame, box, relative);
         float[][] values = new float[3][];
-        JSONArray[] labels = new JSONArray[3];
         int offset = 0;
         for (int i = 0; i < 3; i++) {
-            labels[i] = heads.getJSONObject(i + 1).getJSONArray("labels");
-            values[i] = probabilities(classificationReader, offset, labels[i].length());
-            offset += labels[i].length();
+            JSONArray labels = heads.getJSONObject(i + 1).getJSONArray("labels");
+            values[i] = probabilities(classificationReader, offset, labels.length());
+            offset += labels.length();
         }
+        return values;
+    }
+
+    private AuxChoice chooseClassification(float[][] values) throws JSONException {
+        JSONArray[] labels = new JSONArray[3];
+        for (int i = 0; i < 3; i++)
+            labels[i] = heads.getJSONObject(i + 1).getJSONArray("labels");
         String bestText = "";
         float bestConfidence = 0;
         double bestScore = Double.NEGATIVE_INFINITY;

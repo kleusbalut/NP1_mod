@@ -16,13 +16,26 @@ final class Tracker {
         String number = "", persisted = "";
         String persistedRegion = "", persistedClassification = "", persistedKana = "";
         final String event = UUID.randomUUID().toString().replace("-", "");
-        final Votes region = new Votes(), classification = new Votes(), kana = new Votes();
+        final Votes region = new Votes(), classification = new Votes(), classificationAux = new Votes(), kana = new Votes(), kanaAux = new Votes();
         float confidence;
         long firstAt;
         int photoVersion;
 
         void observe(PlateEngine.Hit current, long now) {
             hit = current;
+            String classificationBefore = classificationValue();
+            String kanaBefore = kanaValue();
+            if (current.number.isEmpty() && number.isEmpty()) {
+                region.add(current.region, current.regionProof, current.regionText);
+                classification.add(
+                        current.classification,
+                        current.classificationProof,
+                        current.classificationText);
+                classificationAux.add(current.classificationAux, false, false);
+                kana.add(current.kana, current.kanaProof, current.kanaText);
+                kanaAux.add(current.kanaAux, false, false);
+                return;
+            }
             if (current.number.isEmpty() && !number.isEmpty()) {
                 // Keep harvesting optional fields after the main number has
                 // been established.  OCR can lose a digit transiently even
@@ -32,11 +45,23 @@ final class Tracker {
                         current.classification,
                         current.classificationProof,
                         current.classificationText);
+                classificationAux.add(current.classificationAux, false, false);
                 kana.add(current.kana, current.kanaProof, current.kanaText);
+                kanaAux.add(current.kanaAux, false, false);
+                boolean newlyAcceptedAux =
+                        newlyAccepted(
+                                        classificationBefore,
+                                        classificationValue(),
+                                        current.classificationAux)
+                                || newlyAccepted(kanaBefore, kanaValue(), current.kanaAux);
                 if ((!current.region.isEmpty()
                                 || !current.classification.isEmpty()
-                                || !current.kana.isEmpty())
-                        && (photo == null || quality(current) > quality(photo))) {
+                                || !current.classificationAux.isEmpty()
+                                || !current.kana.isEmpty()
+                                || !current.kanaAux.isEmpty())
+                        && (photo == null
+                                || newlyAcceptedAux
+                                || quality(current) > quality(photo))) {
                     photo = current;
                     photoVersion++;
                     jpeg = null;
@@ -45,14 +70,19 @@ final class Tracker {
             }
             if (!current.number.isEmpty()) lastRead = now;
             if (current.number.isEmpty() || !current.number.equals(number)) {
+                boolean firstNumber = number.isEmpty() && !current.number.isEmpty();
                 number = current.number;
                 agreement = 0;
                 agreementStart = now;
-                region.clear();
-                classification.clear();
-                kana.clear();
-                photo = null;
-                jpeg = null;
+                if (!firstNumber) {
+                    region.clear();
+                    classification.clear();
+                    classificationAux.clear();
+                    kana.clear();
+                    kanaAux.clear();
+                    photo = null;
+                    jpeg = null;
+                }
                 confidence = 0;
             }
             if (number.isEmpty()) return;
@@ -63,23 +93,51 @@ final class Tracker {
                     current.classification,
                     current.classificationProof,
                     current.classificationText);
+            classificationAux.add(current.classificationAux, false, false);
             kana.add(current.kana, current.kanaProof, current.kanaText);
-            if (photo == null || quality(current) > quality(photo)) {
+            kanaAux.add(current.kanaAux, false, false);
+            boolean newlyAcceptedAux =
+                    newlyAccepted(
+                                    classificationBefore,
+                                    classificationValue(),
+                                    current.classificationAux)
+                            || newlyAccepted(kanaBefore, kanaValue(), current.kanaAux);
+            if (photo == null || newlyAcceptedAux || quality(current) > quality(photo)) {
                 photo = current;
                 photoVersion++;
                 jpeg = null;
             }
         }
 
+        private boolean newlyAccepted(String before, String after, String auxiliary) {
+            return !auxiliary.isEmpty() && !after.equals(before) && auxiliary.equals(after);
+        }
+
         private int quality(PlateEngine.Hit h) {
+            boolean classificationPresent =
+                    !h.classification.isEmpty()
+                            || !h.classificationAux.isEmpty()
+                                    && h.classificationAux.equals(classificationValue());
+            boolean kanaPresent =
+                    !h.kana.isEmpty()
+                            || !h.kanaAux.isEmpty() && h.kanaAux.equals(kanaValue());
             int fields =
                     (h.region.isEmpty() ? 0 : 1)
-                            + (h.classification.isEmpty() ? 0 : 1)
-                            + (h.kana.isEmpty() ? 0 : 1);
+                            + (classificationPresent ? 1 : 0)
+                            + (kanaPresent ? 1 : 0);
             int confirmed =
                     (matches(h.region, region) ? 1 : 0)
-                            + (matches(h.classification, classification) ? 1 : 0)
-                            + (matches(h.kana, kana) ? 1 : 0);
+                            + (matches(h.classification, classification)
+                                            || !h.classificationAux.isEmpty()
+                                                    && h.classificationAux.equals(
+                                                            classificationValue())
+                                    ? 1
+                                    : 0)
+                            + (matches(h.kana, kana)
+                                            || !h.kanaAux.isEmpty()
+                                                    && h.kanaAux.equals(kanaValue())
+                                    ? 1
+                                    : 0);
             return confirmed * 4000000
                     + fields * 1000000
                     + Math.round(h.confidence * 100) * 1000
@@ -112,19 +170,45 @@ final class Tracker {
         }
 
         String classificationValue() {
-            return retained(classification, persistedClassification);
+            String primary = classification.value();
+            String auxiliary = classificationAux.value();
+            String current = primary;
+            if (current.isEmpty()) {
+                if (!auxiliary.isEmpty() && classificationAux.count(auxiliary) >= 3)
+                    current = auxiliary;
+            } else if (!auxiliary.isEmpty()
+                    && !auxiliary.equals(current)
+                    && !classification.isProven(current)
+                    && classificationAux.count(auxiliary) >= 3
+                    && classificationAux.count(auxiliary) >= classification.count(current) + 2) {
+                current = auxiliary;
+            }
+            return current.isEmpty() ? persistedClassification : current;
         }
 
         String kanaValue() {
-            return retained(kana, persistedKana);
+            String primary = kana.value();
+            String auxiliary = kanaAux.value();
+            String current = primary;
+            if (current.isEmpty()) {
+                if (!auxiliary.isEmpty() && kanaAux.count(auxiliary) >= 3)
+                    current = auxiliary;
+            } else if (!auxiliary.isEmpty()
+                    && !auxiliary.equals(current)
+                    && !kana.isProven(current)
+                    && kanaAux.count(auxiliary) >= 3
+                    && kanaAux.count(auxiliary) >= kana.count(current) + 2) {
+                current = auxiliary;
+            }
+            return current.isEmpty() ? persistedKana : current;
         }
 
         void markPersisted() {
             String value = region.value();
             if (!value.isEmpty()) persistedRegion = value;
-            value = classification.value();
+            value = classificationValue();
             if (!value.isEmpty()) persistedClassification = value;
-            value = kana.value();
+            value = kanaValue();
             if (!value.isEmpty()) persistedKana = value;
             persisted = snapshot();
         }
@@ -191,6 +275,14 @@ final class Tracker {
                                 && (proven.contains(e.getKey())
                                         || strongText.contains(e.getKey())))) return e.getKey();
             return "";
+        }
+
+        int count(String value) {
+            return counts.getOrDefault(value, 0);
+        }
+
+        boolean isProven(String value) {
+            return proven.contains(value);
         }
     }
 
