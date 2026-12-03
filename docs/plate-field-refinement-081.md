@@ -33,4 +33,8 @@ Hデータ82件では直前候補と保存9件の内容・代表画像フレー�
 
 ## 検証範囲
 
-Android 15エミュレーターでモデル同梱、追跡更新、SQLiteの同一イベント更新、代表画像選択を検証した。物理NP1は作業時点でADB未接続のため、実機走行時の処理速度、純正Communication・DriveRec・ImageRecog・Voice・QMMFとの共存確認は未実施である。
+Android 15エミュレーターでモデル同梱、追跡更新、SQLiteの同一イベント更新、代表画像選択を検証した。
+
+2026-12-04に物理NP1へ0.8.1のエンジン、ワーカー、モデルを投入し、read-backでローカル成果物とのSHA-256一致を確認した。プレートサービスは再起動後も `active/running`、再起動回数0、フロントカメラ入力は約7.9 FPSで継続更新している。投入前後で純正Communication・DriveRec・ImageRecog・Voice・QMMFのプロセスとInvocation IDは変化せず、すべて `active/running`、再起動回数0だった。`tools/hardware_verify.py --camera` でも前後カメラJPEG、SD動画範囲、パストラバーサル防止、バックアップ秘匿化が合格した。
+
+実機投入物のSHA-256は、エンジン `4dc73e2eb2be49b089420a5433c32eec79961ff2586b44f7ce400d96a2d28733`、モデル設定 `994b7552cd927be5a69863908e84997843fe17053cc1f44bfbe976ef4b18f050`、分類モデル `3d9291f9383c711c105617f0ca4462b442a247c1b9232fd3fd92a4c8a8650acf`、かなモデル `6d8a4fc8450451e2f9fa45865a6e61d2d2186df90db2564dfd52a1e4e692565f`。実機固有のserial、映像、ログ、生dumpはGit管理対象へ含めていない。
