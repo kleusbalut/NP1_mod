@@ -697,19 +697,32 @@ func (m *Manager) renderFrom(ctx context.Context, plan []Part, cacheOnly bool) (
 		if e != nil {
 			return nil, e
 		}
-		if i > 0 {
-			gap := 90 // between plate tokens
-			if i == 1 {
-				gap = 250 // after the message
+		gap := planGapMS(plan, i)
+		if p.Upload == "" {
+			pcm = appendGeneratedPCM(pcm, b, gap)
+		} else {
+			if len(pcm) > 0 {
+				pcm = append(pcm, silence(gap)...)
 			}
-			pcm = append(pcm, silence(gap)...)
+			pcm = append(pcm, b...)
 		}
-		pcm = append(pcm, b...)
 	}
 	if len(pcm) == 0 {
 		return nil, errors.New("発話する内容がありません")
 	}
-	return append(pcm, silence(200)...), nil
+	return append(pcm, silence(finalTailMS)...), nil
+}
+
+func planGapMS(plan []Part, i int) int {
+	if i <= 0 || i >= len(plan) {
+		return 0
+	}
+	// Keep a sentence boundary around an owner message/fixed phrase, but
+	// never insert that long pause between plate tokens.
+	if !plan[i].Vocab || (!plan[i-1].Vocab && plan[i].Vocab) {
+		return phraseGapMS
+	}
+	return tokenGapMS
 }
 
 func (m *Manager) play(ctx context.Context, plan []Part, volume int) error {

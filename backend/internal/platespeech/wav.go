@@ -11,6 +11,18 @@ const (
 	SampleRate   = 24000
 	bytesPerSec  = SampleRate * 2
 	MaxClipBytes = 30 * bytesPerSec
+
+	// VOICEVOX clips contain their own leading and trailing silence. Keeping
+	// all of it and then adding another gap makes tokenized plate readings
+	// sound as if the stream repeatedly stops. Preserve a small guard around
+	// speech, fade the edge, and use one controlled gap at the join instead.
+	clipSilenceThreshold = 96
+	clipPaddingMS        = 25
+	clipFadeMS           = 6
+	tokenGapMS           = 40
+	phraseGapMS          = 180
+	preparedGapMS        = 40
+	finalTailMS          = 160
 )
 
 var errFormat = errors.New("音声は24kHz・モノラル・16bitのWAVである必要があります")
@@ -81,3 +93,64 @@ func EncodeWAV(pcm []byte) []byte {
 }
 
 func silence(ms int) []byte { return make([]byte, ms*bytesPerSec/1000&^1) }
+
+// compactGeneratedPCM removes only long edge silence from synthesized clips.
+// A short guard and fade keep quiet consonants intact and prevent a waveform
+// step from becoming an audible click. Very short PCM is left untouched; this
+// also keeps hand-written test/player clips valid.
+func compactGeneratedPCM(pcm []byte) []byte {
+	pcm = pcm[:len(pcm)&^1]
+	if len(pcm) < bytesPerSec/10 { // real VOICEVOX clips are longer than 100 ms
+		return append([]byte(nil), pcm...)
+	}
+	samples := len(pcm) / 2
+	first, last := -1, -1
+	for i := 0; i < samples; i++ {
+		v := int32(int16(binary.LittleEndian.Uint16(pcm[i*2:])))
+		if v < 0 {
+			v = -v
+		}
+		if v > clipSilenceThreshold {
+			if first < 0 {
+				first = i
+			}
+			last = i
+		}
+	}
+	if first < 0 {
+		return nil
+	}
+	padding := SampleRate * clipPaddingMS / 1000
+	start := first - padding
+	if start < 0 {
+		start = 0
+	}
+	end := last + padding + 1
+	if end > samples {
+		end = samples
+	}
+	out := append([]byte(nil), pcm[start*2:end*2]...)
+	fade := SampleRate * clipFadeMS / 1000
+	if n := len(out) / 2; fade > n/2 {
+		fade = n / 2
+	}
+	for i := 0; i < fade; i++ {
+		left := int16(binary.LittleEndian.Uint16(out[i*2:]))
+		rightAt := len(out) - (i+1)*2
+		right := int16(binary.LittleEndian.Uint16(out[rightAt:]))
+		binary.LittleEndian.PutUint16(out[i*2:], uint16(int16(int32(left)*int32(i)/int32(fade))))
+		binary.LittleEndian.PutUint16(out[rightAt:], uint16(int16(int32(right)*int32(i)/int32(fade))))
+	}
+	return out
+}
+
+func appendGeneratedPCM(dst, clip []byte, gapMS int) []byte {
+	clip = compactGeneratedPCM(clip)
+	if len(clip) == 0 {
+		return dst
+	}
+	if len(dst) > 0 && gapMS > 0 {
+		dst = append(dst, silence(gapMS)...)
+	}
+	return append(dst, clip...)
+}

@@ -71,7 +71,7 @@ func (m *Manager) PlayPrepared(ctx context.Context, style, volume int, texts []s
 		if err != nil || len(clip) == 0 || len(clip) > MaxClipBytes {
 			return errors.New("VOICEVOXの音声を準備中です")
 		}
-		pcm = append(pcm, clip...)
+		pcm = appendGeneratedPCM(pcm, clip, preparedGapMS)
 	}
 	if !m.acquirePlayback(ctx, m.slotWait) {
 		return errors.New("本体スピーカーは再生中です")
@@ -80,7 +80,7 @@ func (m *Manager) PlayPrepared(ctx context.Context, style, volume int, texts []s
 	if ctx.Err() != nil || len(pcm) == 0 || !allow(time.Duration(len(pcm))*time.Second/bytesPerSec) {
 		return errors.New("読み上げの有効期限が切れました")
 	}
-	return m.playPCM(ctx, pcm, volume)
+	return m.playPCM(ctx, append(pcm, silence(finalTailMS)...), volume)
 }
 
 func (m *Manager) acquirePlayback(ctx context.Context, wait time.Duration) bool {
