@@ -179,7 +179,7 @@ func TestRuleMatchSpeaksTheMessageWhileThePlateIsNotCached(t *testing.T) {
 	// Without a message there is nothing to say until the plate is cached.
 	bare := NewManager(t.TempDir(), synth, player)
 	bare.SetAPI(DefaultAPIBase, ptr("k"))
-	if err := bare.playNotification(ctx, []Part{{Text: "相模", Vocab: true}}, 60, led.Notification{}, false); !errors.Is(err, ErrNotCached) {
+	if err := bare.playNotification(ctx, []Part{{Text: "相模", Token: true, Vocab: true}}, 60, led.Notification{}, false); !errors.Is(err, ErrNotCached) {
 		t.Fatalf("uncached plate alone: %v", err)
 	}
 	if len(synth.texts) != 1 {
@@ -196,7 +196,7 @@ func TestRulePreviewMaySynthesizeTheOwnersPlate(t *testing.T) {
 	if _, err := m.PreviewAudio(context.Background(), rule); err != nil {
 		t.Fatal(err)
 	}
-	if len(synth.texts) != 2 || synth.texts[1] != "相模" {
+	if len(synth.texts) != 1 || synth.texts[0] != "注意車両です。番号を検知しました。相模。" {
 		t.Fatalf("preview synthesized %q", synth.texts)
 	}
 }
@@ -209,7 +209,7 @@ func TestVocabCacheReportsAndRegenerates(t *testing.T) {
 	s := plate.DefaultSettings()
 	s.Rules = []plate.Rule{{ID: "r1", Enabled: true, Speak: true, Message: "注意", Region: "相模"}}
 	m.Configure(s)
-	if c, job := m.VocabCache(); c.Ready != 0 || c.Total != len(Vocabulary())+1 || len(c.Missing) != 20 || job.State != "idle" {
+	if c, job := m.VocabCache(); c.Ready != 0 || c.Total != len(Vocabulary())+2 || len(c.Missing) != 20 || job.State != "idle" {
 		t.Fatalf("before %+v %+v", c, job)
 	}
 	m.generate(context.Background())

@@ -88,13 +88,13 @@ func TestPlanUsesMessageUploadAndExactSentence(t *testing.T) {
 	}
 	wild := plate.Rule{ID: "r2", Speak: true, Message: "やりますねぇ！", Region: "横浜"}
 	got := Plan(wild, plate.Reading{Region: "横浜", Kana: "さ", Number: "8"}, voice)
-	want := []Part{{Text: "やりますねぇ！番号を検知しました。"}, {Text: "横浜", Vocab: true}, {Text: "さ", Vocab: true}, {Text: "はち", Vocab: true}}
+	want := []Part{{Text: "やりますねぇ！番号を検知しました。"}, {Text: "横浜", Token: true, Vocab: true}, {Text: "さ", Token: true, Vocab: true}, {Text: "はち", Token: true, Vocab: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("wildcard plan %+v", got)
 	}
 	wild.MessageAudio = "0123456789abcdef0123"
 	got = Plan(wild, plate.Reading{Region: "横浜"}, voice)
-	if !reflect.DeepEqual(got, []Part{{Upload: wild.MessageAudio}, {Text: "番号を検知しました。"}, {Text: "横浜", Vocab: true}}) {
+	if !reflect.DeepEqual(got, []Part{{Upload: wild.MessageAudio}, {Text: "番号を検知しました。"}, {Text: "横浜", Token: true, Vocab: true}}) {
 		t.Fatalf("upload plan %+v", got)
 	}
 }
@@ -243,7 +243,7 @@ func TestManagerGeneratesRulesFirstAndPlays(t *testing.T) {
 	if synth.texts[0] != "やりますねぇ！番号を検知しました。" {
 		t.Fatalf("rule lead not first: %v", synth.texts[:3])
 	}
-	if n := len(synth.texts); n != len(Vocabulary())+1 {
+	if n := len(synth.texts); n != len(Vocabulary())+2 {
 		t.Fatalf("synthesized %d", n)
 	}
 	m.generate(context.Background())
