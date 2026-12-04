@@ -56,26 +56,39 @@ func TestGeneratedClipJoinHasOneControlledGap(t *testing.T) {
 }
 
 func TestPlanGapDistinguishesPhrasesFromPlateTokens(t *testing.T) {
-	tokens := []Part{{Text: "相模", Vocab: true}, {Text: "ご", Vocab: true}, {Text: "まる", Vocab: true}}
+	tokens := []Part{{Text: "相模", Token: true, Vocab: true}, {Text: "ご", Token: true, Vocab: true}, {Text: "まる", Token: true, Vocab: true}}
 	if got := planGapMS(tokens, 1); got != tokenGapMS {
 		t.Fatalf("token gap=%d", got)
 	}
-	withLead := []Part{{Text: "番号を検知しました。"}, {Text: "相模", Vocab: true}, {Text: "ご", Vocab: true}}
+	withLead := []Part{{Text: "番号を検知しました。"}, {Text: "相模", Token: true, Vocab: true}, {Text: "ご", Token: true, Vocab: true}}
 	if got := planGapMS(withLead, 1); got != phraseGapMS || planGapMS(withLead, 2) != tokenGapMS {
 		t.Fatalf("lead gaps=%d,%d", got, planGapMS(withLead, 2))
 	}
-	withUpload := []Part{{Upload: "id"}, {Text: "番号を検知しました。"}, {Text: "相模", Vocab: true}}
+	withUpload := []Part{{Upload: "id"}, {Text: "番号を検知しました。"}, {Text: "相模", Token: true, Vocab: true}}
 	if planGapMS(withUpload, 1) != phraseGapMS || planGapMS(withUpload, 2) != phraseGapMS {
 		t.Fatalf("upload gaps=%d,%d", planGapMS(withUpload, 1), planGapMS(withUpload, 2))
 	}
 }
 
-func TestPacatUsesBufferedAnnouncementLatency(t *testing.T) {
-	args := pacatArguments(60)
-	if !slices.Contains(args, "--latency-msec=500") {
-		t.Fatalf("pacat latency is not buffered: %s", strings.Join(args, " "))
+func TestNativePlaybackPCMUsesSinkFormat(t *testing.T) {
+	input := []byte{0xe8, 0x03, 0xb8, 0x0b} // mono: 1000, 3000
+	want := []int16{1000, 1000, 2000, 2000, 3000, 3000, 3000, 3000}
+	got := nativePlaybackPCM(input)
+	if len(got) != len(want)*2 {
+		t.Fatalf("native bytes=%d", len(got))
 	}
-	if !slices.Contains(args, "--device=primary") || !slices.Contains(args, "--rate=24000") || !slices.Contains(args, "--channels=1") {
-		t.Fatalf("pacat format changed: %s", strings.Join(args, " "))
+	for i, sample := range want {
+		if value := int16(binary.LittleEndian.Uint16(got[i*2:])); value != sample {
+			t.Fatalf("native sample %d=%d want=%d", i, value, sample)
+		}
+	}
+}
+
+func TestPacatUsesContinuousOffloadPath(t *testing.T) {
+	args := pacatArguments(60)
+	for _, want := range []string{"--device=offload0", "--property=media.role=music", "--rate=48000", "--channels=2", "--latency-msec=400", "--process-time-msec=40"} {
+		if !slices.Contains(args, want) {
+			t.Fatalf("pacat lacks %s: %s", want, strings.Join(args, " "))
+		}
 	}
 }

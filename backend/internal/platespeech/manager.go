@@ -39,6 +39,10 @@ type Notifier interface {
 type Part struct {
 	Upload string
 	Text   string
+	// Token marks one component of a plate reading. It is separate from
+	// Vocab because an owner preview may synthesize missing audio, while the
+	// same component still needs the short within-plate join.
+	Token bool
 	// Vocab marks a token of a detected plate. It is read only from the
 	// prepared vocabulary cache: fetching it on demand would send the
 	// plate to the API piece by piece.
@@ -53,6 +57,23 @@ func ownerInput(plan []Part) []Part {
 		out[i].Vocab = false
 	}
 	return out
+}
+
+// previewPlan is built only from the owner's saved rule. Unlike an observed
+// wildcard match, it is safe to synthesize as one utterance. This avoids the
+// stop/start prosody of joining one VOICEVOX request per plate component.
+func previewPlan(rule plate.Rule, voice plate.Voice) []Part {
+	parts := []Part{}
+	lead := voice.Phrase
+	if rule.MessageAudio != "" {
+		parts = append(parts, Part{Upload: rule.MessageAudio})
+	} else {
+		lead = rule.Message + voice.Phrase
+	}
+	if text := lead + Sentence(ruleExample(rule)); text != "" {
+		parts = append(parts, Part{Text: text})
+	}
+	return parts
 }
 
 // Plan composes the announcement for a rule match: the rule's message
@@ -75,7 +96,7 @@ func Plan(rule plate.Rule, reading plate.Reading, voice plate.Voice) []Part {
 		parts = append(parts, Part{Text: lead})
 	}
 	for _, t := range Tokens(reading) {
-		parts = append(parts, Part{Text: t, Vocab: true})
+		parts = append(parts, Part{Text: t, Token: true, Vocab: true})
 	}
 	return parts
 }
@@ -90,13 +111,20 @@ func ruleExample(rule plate.Rule) plate.Reading {
 // leadTexts are the per-rule texts synthesized when settings are saved.
 func leadTexts(rule plate.Rule, voice plate.Voice) []string {
 	out := []string{}
-	for _, p := range Plan(rule, ruleExample(rule), voice) {
-		if p.Text != "" {
-			out = append(out, p.Text)
-			if !rule.Exact() {
-				break // only the lead; the plate comes from vocabulary
-			}
+	seen := map[string]bool{}
+	add := func(text string) {
+		if text != "" && !seen[text] {
+			seen[text] = true
+			out = append(out, text)
 		}
+	}
+	for _, p := range Plan(rule, ruleExample(rule), voice) {
+		if !p.Vocab {
+			add(p.Text)
+		}
+	}
+	for _, p := range previewPlan(rule, voice) {
+		add(p.Text)
 	}
 	return out
 }
@@ -719,7 +747,7 @@ func planGapMS(plan []Part, i int) int {
 	}
 	// Keep a sentence boundary around an owner message/fixed phrase, but
 	// never insert that long pause between plate tokens.
-	if !plan[i].Vocab || (!plan[i-1].Vocab && plan[i].Vocab) {
+	if !plan[i].Token || (!plan[i-1].Token && plan[i].Token) {
 		return phraseGapMS
 	}
 	return tokenGapMS
@@ -765,7 +793,7 @@ func (m *Manager) PreviewAudio(ctx context.Context, rule plate.Rule) ([]byte, er
 	m.mu.Lock()
 	voice := m.voice
 	m.mu.Unlock()
-	return m.render(ctx, ownerInput(Plan(rule, ruleExample(rule), voice)))
+	return m.render(ctx, previewPlan(rule, voice))
 }
 
 // Announce queues a match announcement; done receives the outcome. It
@@ -780,9 +808,10 @@ func (m *Manager) announce(ctx context.Context, rule plate.Rule, reading plate.R
 	m.mu.Unlock()
 	var plan []Part
 	if rule.Speak {
-		plan = Plan(rule, reading, voice)
-		if !observed {
-			plan = ownerInput(plan)
+		if observed {
+			plan = Plan(rule, reading, voice)
+		} else {
+			plan = previewPlan(rule, voice)
 		}
 	}
 	select {
@@ -801,7 +830,7 @@ func (m *Manager) AnnounceReading(ctx context.Context, reading plate.Reading, li
 	m.mu.Unlock()
 	plan := []Part{}
 	for _, t := range Tokens(reading) {
-		plan = append(plan, Part{Text: t, Vocab: true})
+		plan = append(plan, Part{Text: t, Token: true, Vocab: true})
 	}
 	if len(plan) == 0 && !light.Enabled() {
 		return false
