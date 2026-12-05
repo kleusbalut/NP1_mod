@@ -216,6 +216,8 @@ cmp experimental/ncc-recorder-injector "$RECORDER_INJECTOR"
 test ! -e "$RECORDER_DROPIN"
 ! systemctl show app-@DriveRec.service -p Environment --value | grep -Fq "LD_PRELOAD="
 touch /run/xtables.lock
+# ota-guard lists this in ReadWritePaths, so it must exist first; 0755 matches the broker RuntimeDirectory the ncc user reads.
+mkdir -p -m 0755 /run/np1-control
 systemctl restart np1-control-firewall.service
 systemctl restart np1-control-ota-guard.service
 sh "$BASE/tools/ota-policy.sh" guard-check >/dev/null

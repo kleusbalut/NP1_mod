@@ -182,6 +182,7 @@ cmp experimental/ncc-recorder-injector "$BASE/experimental/ncc-recorder-injector
 test ! -e "$RECORDER_DROPIN"
 ! systemctl show app-@DriveRec.service -p Environment --value | grep -Fq "LD_PRELOAD="
 touch /run/xtables.lock
+mkdir -p -m 0755 /run/np1-control
 systemctl start $start_units
 systemctl is-active --quiet np1-control-firewall.service
 sh "$BASE/tools/ota-policy.sh" guard-check >/dev/null

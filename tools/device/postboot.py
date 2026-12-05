@@ -60,6 +60,7 @@ fi
 OTA_GUARD_BLOCK = '''# BEGIN NP1_CONTROL_CENTER_OTA_GUARD_V1
 if test -f /overlay/owner-apps/np1-control/enabled; then
     touch /run/xtables.lock
+    mkdir -p -m 0755 /run/np1-control
     systemctl daemon-reload
     systemctl restart np1-control-ota-guard.service || true
 fi

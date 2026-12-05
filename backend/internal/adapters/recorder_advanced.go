@@ -421,7 +421,7 @@ func recorderHookLoaded(ctx context.Context) bool {
 		return false
 	}
 	defer memory.Close()
-	settings, generation, _, err := readRecorderAdvanced(recorderAdvancedConfigPath)
+	settings, generation, configured, err := readRecorderAdvanced(recorderAdvancedConfigPath)
 	if err != nil {
 		log.Printf("recorder-hook readback failed: config unavailable")
 		return false
@@ -468,7 +468,22 @@ func recorderHookLoaded(ctx context.Context) bool {
 		return false
 	}
 	var applied [52]byte
-	if _, err = memory.ReadAt(applied[:], int64(hookBase+statusOffset)); err != nil || binary.LittleEndian.Uint64(applied[:8]) != 0x314445494c505041 || binary.LittleEndian.Uint32(applied[8:12]) != generation || binary.LittleEndian.Uint32(applied[12:16]) != 3 {
+	if _, err = memory.ReadAt(applied[:], int64(hookBase+statusOffset)); err != nil || binary.LittleEndian.Uint64(applied[:8]) != 0x314445494c505041 {
+		log.Printf("recorder-hook readback failed: applied status unavailable")
+		return false
+	}
+	if !configured {
+		// Without saved owner settings the hook cannot load a config, so it keeps
+		// the stock encoder settings and never records applied sources. The
+		// process-memory patches verified above prove the hook is active; it must
+		// not report any applied generation.
+		if binary.LittleEndian.Uint32(applied[8:12]) != 0 {
+			log.Printf("recorder-hook readback failed: unexpected applied generation without settings")
+			return false
+		}
+		return true
+	}
+	if binary.LittleEndian.Uint32(applied[8:12]) != generation || binary.LittleEndian.Uint32(applied[12:16]) != 3 {
 		log.Printf("recorder-hook readback failed: applied encoder generation mismatch")
 		return false
 	}
