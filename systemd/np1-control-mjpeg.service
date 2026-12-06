@@ -1,0 +1,36 @@
+[Unit]
+Description=NP1 Control Center recording MJPEG converter (read-only)
+After=local-fs.target
+# Never give up restarting (RestartSec paces it): a car has nobody to restart it by hand.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=ncc
+Group=ncc
+SupplementaryGroups=apluser
+RuntimeDirectory=np1-control-mjpeg
+RuntimeDirectoryMode=0750
+ExecStartPre=/bin/cp /overlay/owner-apps/np1-control/bin/ncc /run/np1-control-mjpeg/ncc
+ExecStartPre=/bin/chmod 0750 /run/np1-control-mjpeg/ncc
+ExecStart=/run/np1-control-mjpeg/ncc --mode mjpeg --socket /run/np1-control-mjpeg/mjpeg.sock --worker-uid @NCC_UID@
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/run/np1-control-mjpeg
+ReadOnlyPaths=/overlay /mnt/sdcard
+RestrictAddressFamilies=AF_UNIX
+UMask=0077
+# Playback decodes 1080p H.264 in software (about 1.1-1.9 cores measured), so the
+# budget is explicit: low priority, capped, and separate from the broker's quota.
+Nice=10
+CPUQuota=250%
+MemoryLimit=256M
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

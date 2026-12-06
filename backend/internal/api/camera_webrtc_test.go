@@ -79,3 +79,32 @@ func TestCameraWebRTCOfferUsesFixedSourceAndClosesBrokerPeer(t *testing.T) {
 		t.Fatalf("replacement peer cleanup = %d posts=%d deletes=%d", r.StatusCode, posts, deletes)
 	}
 }
+
+func TestRecordingMJPEGAndPageUseFixedBrokerTargets(t *testing.T) {
+	s := New(config.Config{NetworkTrust: true, StateDir: t.TempDir()})
+	var seen []string
+	respond := stockAuditTransport(func(r *http.Request) (*http.Response, error) {
+		seen = append(seen, r.URL.Host+r.URL.Path+"?"+r.URL.RawQuery)
+		h := http.Header{"Content-Type": []string{"multipart/x-mixed-replace; boundary=np1frame"}}
+		return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader("--np1frame\r\n"))}, nil
+	})
+	s.client.Transport = respond
+	s.mjpeg.Transport = respond
+	server := httptest.NewServer(s.Handler())
+	defer server.Close()
+	for _, path := range []string{"/api/v1/recordings/abc_-/mjpeg?t=5&w=640", "/api/v1/recordings/page?offset=8&limit=8"} {
+		resp, err := http.Get(server.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != 200 || string(body) != "--np1frame\r\n" {
+			t.Fatalf("%s: %d %q", path, resp.StatusCode, body)
+		}
+	}
+	want := []string{"mjpeg/recordings/abc_-/mjpeg?t=5&w=640", "broker/recordings/page?limit=8&offset=8"}
+	if strings.Join(seen, "|") != strings.Join(want, "|") {
+		t.Fatalf("targets %v", seen)
+	}
+}

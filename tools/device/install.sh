@@ -56,7 +56,7 @@ mkdir -m 0700 "$BACKUP"
 cp -p /etc/init.post_boot.sh "$BACKUP/init.post_boot.sh"
 cp -p /overlay/etc/init.post_boot.sh "$BACKUP/init.post_boot.upper.sh"
 sha256sum /etc/init.post_boot.sh > "$BACKUP/original.sha256"
-for unit in np1-control-uplink.service np1-control-ota-guard.service np1-control.service np1-control-broker.service np1-control-firewall.service np1-control-led.service np1-control-modem.service np1-control-native.service np1-control-ap.service np1-control-apn.service np1-control-plate.service; do
+for unit in np1-control-uplink.service np1-control-ota-guard.service np1-control.service np1-control-broker.service np1-control-firewall.service np1-control-led.service np1-control-modem.service np1-control-native.service np1-control-ap.service np1-control-apn.service np1-control-plate.service np1-control-mjpeg.service; do
     if test -f "/etc/systemd/system/$unit"; then cp -p "/etc/systemd/system/$unit" "$BACKUP/$unit"; fi
 done
 if test -f "$BASE/bin/ncc"; then cp -p "$BASE/bin/ncc" "$BACKUP/ncc"; fi
@@ -201,11 +201,13 @@ if test -f plate/plate-engine && test -f plate/libonnxruntime.so.1.30.0 && test 
     python3 tools/postboot.py add-plate
 fi
 sed "s/@NCC_UID@/$NCC_UID/g" systemd/np1-control-broker.service > /etc/systemd/system/np1-control-broker.service
+sed "s/@NCC_UID@/$NCC_UID/g" systemd/np1-control-mjpeg.service > /etc/systemd/system/np1-control-mjpeg.service
 python3 tools/postboot.py add
 python3 tools/postboot.py add-led
 python3 tools/postboot.py add-modem
 python3 tools/postboot.py add-apn
 python3 tools/postboot.py add-ota-guard
+python3 tools/postboot.py add-mjpeg
 if test -f /etc/systemd/system/np1-control-uplink.service; then python3 tools/postboot.py add-uplink; fi
 sh -n /etc/init.post_boot.sh
 touch "$BASE/enabled"
@@ -225,6 +227,7 @@ if test -f "$BASE/private/ap/autostart"; then systemctl restart np1-control-ap.s
 if test -f /etc/systemd/system/np1-control-native.service; then systemctl restart np1-control-native.service; fi
 systemctl enable np1-control-broker.service np1-control.service
 systemctl restart np1-control-broker.service
+systemctl restart np1-control-mjpeg.service
 systemctl restart np1-control-apn.service
 systemctl restart np1-control.service
 if test -f /etc/systemd/system/np1-control-plate.service; then systemctl restart np1-control-plate.service; fi

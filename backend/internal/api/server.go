@@ -64,6 +64,7 @@ type Server struct {
 	cfg         config.Config
 	auth        *auth.Manager
 	client      *http.Client
+	mjpeg       *http.Client // recording converter service
 	mux         *http.ServeMux
 	mu          sync.Mutex
 	settings    Settings
@@ -83,7 +84,7 @@ type Server struct {
 }
 
 func New(c config.Config) *Server {
-	s := &Server{cfg: c, auth: auth.New(c), client: broker.Client(c.Broker), mux: http.NewServeMux(), settings: Settings{Revision: 1, Theme: "system", Locale: "ja", Favorites: []string{"system", "network", "storage"}, CellularLimitBytes: "0"}, cameras: map[string]cameraSession{}}
+	s := &Server{cfg: c, auth: auth.New(c), client: broker.Client(c.Broker), mjpeg: broker.ClientWithHeaderTimeout(mjpegSocket, 20*time.Second), mux: http.NewServeMux(), settings: Settings{Revision: 1, Theme: "system", Locale: "ja", Favorites: []string{"system", "network", "storage"}, CellularLimitBytes: "0"}, cameras: map[string]cameraSession{}}
 	s.traffic = store.NewTraffic(c.StateDir)
 	s.radioStore = radio.NewHistory(c.StateDir)
 	s.loadLogger()
@@ -145,6 +146,10 @@ func (s *Server) audit(action, result string) {
 		_ = json.NewEncoder(f).Encode(map[string]string{"at": time.Now().UTC().Format(time.RFC3339), "actor": "owner", "action": action, "result": result})
 	}
 }
+
+// mjpegSocket is the private socket of np1-control-mjpeg.service.
+const mjpegSocket = "/run/np1-control-mjpeg/mjpeg.sock"
+
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.NetworkTrust {
@@ -234,6 +239,45 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request, target string) {
 	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
+}
+
+// proxyStream relays a long-lived response, flushing every chunk. The request
+// context follows the client, so a closed connection ends the broker's work.
+func (s *Server) proxyStream(w http.ResponseWriter, r *http.Request, target string) {
+	req, e := http.NewRequestWithContext(r.Context(), "GET", "http://mjpeg"+target, nil)
+	if e != nil {
+		fail(w, 400, "INVALID_INPUT", "不正なリクエスト")
+		return
+	}
+	resp, e := s.mjpeg.Do(req)
+	if e != nil {
+		fail(w, 503, "CONVERTER_UNAVAILABLE", "録画変換サービスに接続できません")
+		return
+	}
+	defer resp.Body.Close()
+	for _, k := range []string{"Content-Type", "Cache-Control"} {
+		if v := resp.Header.Get(k); v != "" {
+			w.Header().Set(k, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	rc := http.NewResponseController(w)
+	buf := make([]byte, 32<<10)
+	for {
+		n, e := resp.Body.Read(buf)
+		if n > 0 {
+			_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
+			if _, we := w.Write(buf[:n]); we != nil {
+				return
+			}
+			if rc.Flush() != nil {
+				return
+			}
+		}
+		if e != nil {
+			return
+		}
+	}
 }
 func (s *Server) observe(w http.ResponseWriter, r *http.Request) { s.proxy(w, r, "/observe") }
 func (s *Server) observation(key string) http.HandlerFunc {
@@ -402,6 +446,12 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/recordings/days", func(w http.ResponseWriter, r *http.Request) { s.proxy(w, r, "/recordings/days") })
 	s.mux.HandleFunc("GET /api/v1/recordings/track", func(w http.ResponseWriter, r *http.Request) {
 		s.recordedTrack(w, r)
+	})
+	s.mux.HandleFunc("GET /api/v1/recordings/page", func(w http.ResponseWriter, r *http.Request) {
+		s.proxy(w, r, "/recordings/page?"+r.URL.Query().Encode())
+	})
+	s.mux.HandleFunc("GET /api/v1/recordings/{id}/mjpeg", func(w http.ResponseWriter, r *http.Request) {
+		s.proxyStream(w, r, "/recordings/"+url.PathEscape(r.PathValue("id"))+"/mjpeg?"+r.URL.Query().Encode())
 	})
 	s.mux.HandleFunc("GET /api/v1/recordings/{id}/stream", func(w http.ResponseWriter, r *http.Request) {
 		s.proxy(w, r, "/recordings/"+url.PathEscape(r.PathValue("id"))+"/stream")

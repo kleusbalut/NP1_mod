@@ -27,7 +27,7 @@ import (
 )
 
 func main() {
-	mode := flag.String("mode", "server", "server, broker, setup, self-test")
+	mode := flag.String("mode", "server", "server, broker, mjpeg, setup, self-test")
 	conf := flag.String("config", "/overlay/owner-apps/np1-control/config/config.json", "configuration")
 	dir := flag.String("config-dir", "/overlay/owner-apps/np1-control/config", "setup directory")
 	socket := flag.String("socket", "/run/np1-control/broker.sock", "broker socket")
@@ -425,6 +425,8 @@ func main() {
 		fmt.Println("Network authentication enabled; Web password removed; HTTP management enabled")
 	case "broker":
 		log.Fatal(broker.Serve(*socket, uint32(*uid)))
+	case "mjpeg":
+		log.Fatal(broker.ServeMJPEG(*socket, uint32(*uid)))
 	case "plate-sensor":
 		if e := runPlateSensor(*conf); e != nil {
 			log.Fatal(e)

@@ -327,6 +327,68 @@ paths:
                                 drivingSeconds: {type: [number, 'null']}
         '400': {description: 日付なし、不正日付、重複/未対応パラメーター}
         '503': {description: SDまたは位置記録を読み取れない}
+  /recordings/page:
+    get:
+      summary: 確定済み録画の小さな一覧（Tab5など小型クライアント向け、新しい順）
+      description: |
+        `/recordings` は日付単位で全項目を返す。こちらは新しい順にoffset/limitで区切り、各項目は
+        id・name・camera・kind・startAt・duration（秒）・size（byte）だけを返す。確定していない録画は含まない。
+        idは `/recordings/{id}/mjpeg` と `/recordings/{id}/stream` にそのまま使える。
+      parameters:
+        - {in: query, name: offset, schema: {type: integer, minimum: 0, maximum: 100000, default: 0}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 20, default: 8}}
+        - {in: query, name: camera, schema: {type: string, enum: [front, in]}, description: 省略時は両方}
+      responses:
+        '200':
+          description: 一覧
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        camera: {type: string, enum: [front, in]}
+                        kind: {type: string, enum: [normal, event, parking]}
+                        startAt: {type: string, format: date-time}
+                        duration: {type: integer}
+                        size: {type: integer, format: int64}
+                  more: {type: boolean}
+        '400': {description: 範囲外・数値でない・重複・未対応のパラメーター}
+        '503': {description: SDなし・読取不能・broker接続不可}
+  /recordings/{id}/mjpeg:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: {type: string}
+        description: 索引が返したopaque ID。SD交換後の古いIDは拒否する。
+    get:
+      summary: 確定録画をMJPEGへ変換して実時間で配信（H.264を再生できない小型クライアント向け）
+      description: |
+        原本MP4を読み取り専用で開き、指定時刻以前の直近キーフレームから実時間でデコードして
+        `multipart/x-mixed-replace; boundary=np1frame` で送る。各パートに `Content-Type: image/jpeg` と
+        `Content-Length` を付ける。純正の録画・カメラには触れない。変換は専用サービス
+        （np1-control-mjpeg）が低優先度・CPU上限付きで行い、同時に1本だけ。新しい要求が来ると進行中の変換は終了する。
+        クライアント切断・送信10秒停止・フレーム20秒途絶・最長（残り時間+20秒、上限600秒）で終了し、末尾に達すると閉じる。
+      parameters:
+        - {in: query, name: t, schema: {type: integer, minimum: 0, maximum: 86400, default: 0}, description: 開始秒。直近のキーフレームから始まる}
+        - {in: query, name: w, schema: {type: integer, enum: [640, 1280], default: 640}, description: 幅。高さは16:9}
+        - {in: query, name: fps, schema: {type: integer, minimum: 1, maximum: 15, default: 10}}
+        - {in: query, name: q, schema: {type: integer, minimum: 30, maximum: 85, default: 60}, description: JPEG品質}
+      responses:
+        '200': {description: multipart/x-mixed-replace（ベースラインJPEG）。}
+        '400': {description: パラメーター範囲外・重複・未対応、または録画の長さ以上のt}
+        '409': {description: SD_CHANGEDまたはRECORDING_NOT_FINALIZED。一覧を更新する。}
+        '422': {description: 変換できない映像（H.264以外・サンプル表なし）}
+        '502': {description: 変換器が最初のフレーム前に失敗}
+        '503': {description: 変換サービス・GStreamer要素・SDが利用できない、または進行中の変換を終了できない}
+        '504': {description: 変換器が15秒以内に最初のフレームを出せない}
   /recordings/{id}/stream:
     parameters:
       - in: path

@@ -173,6 +173,7 @@ func Serve(socket string, uid uint32) error {
 	mux.HandleFunc("POST /camera/webrtc", adapters.HandleCameraWebRTC)
 	mux.HandleFunc("DELETE /camera/webrtc/{id}", adapters.HandleCameraWebRTC)
 	mux.HandleFunc("GET /recordings/days", adapters.HandleRecordingDays)
+	mux.HandleFunc("GET /recordings/page", adapters.HandleRecordingPage)
 	mux.HandleFunc("GET /recordings/{id}/stream", adapters.HandleRecordingStream)
 	mux.HandleFunc("GET /recordings/{id}/download", adapters.HandleRecordingDownload)
 	mux.Handle("GET /snapshot", snapshotHandler(adapters.Snapshot))
